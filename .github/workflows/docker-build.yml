@@ -14,10 +14,14 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
+  # Base image. Set the repository variable NPM_BASE_IMAGE to build on our own fork
+  # (e.g. ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node) once it's published.
+  BASE_IMAGE: ${{ vars.NPM_BASE_IMAGE || 'nginxproxymanager/nginx-full:certbot-node' }}
 
 permissions:
   contents: read
   packages: write
+  security-events: write
 
 jobs:
   build:
@@ -80,8 +84,44 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
+            BASE_IMAGE=${{ env.BASE_IMAGE }}
             BUILD_VERSION=${{ steps.info.outputs.version }}
             BUILD_COMMIT=${{ steps.info.outputs.commit }}
             BUILD_DATE=${{ steps.info.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Vulnerability scan of the amd64 image (rebuilt from the cache, not pushed)
+      - name: Build amd64 image for scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: npm-scan:latest
+          build-args: |
+            BASE_IMAGE=${{ env.BASE_IMAGE }}
+            BUILD_VERSION=${{ steps.info.outputs.version }}
+            BUILD_COMMIT=${{ steps.info.outputs.commit }}
+            BUILD_DATE=${{ steps.info.outputs.date }}
+          cache-from: type=gha
+
+      - name: Trivy scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: npm-scan:latest
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          # Report only by default (the upstream base image has known CVEs); set the repository
+          # variable TRIVY_FAIL_ON_CRITICAL=true to fail the build on critical/high findings
+          exit-code: ${{ vars.TRIVY_FAIL_ON_CRITICAL == 'true' && '1' || '0' }}
+
+      - name: Upload scan results to the Security tab
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-image
