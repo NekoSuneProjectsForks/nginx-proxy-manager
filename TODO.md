@@ -1,5 +1,55 @@
 # TODO
 
+## ⭐ PRIORITY: do these first, in this order
+
+Most important items from every section below, ranked by impact (security → things that break sites → your SSL/streams problems → most-wanted features).
+
+### P1: Security holes still in our code
+1. [ ] CORS reflects any origin with credentials (CVE-2025-50579): `backend/lib/express/cors.js` → only allow the admin UI origin
+2. [ ] Custom cert private key logged (#5545): `writeCustomCert()` in `internal/certificate.js` → log only the id
+3. [ ] Access-list passwords stored in plain text in DB (#4600) → store bcrypt hash
+4. [ ] JWT in `localStorage` (#5549) → HttpOnly cookie + CSRF token
+5. [ ] Update nginx/OpenResty in base image for the open CVEs (#5963, #5722, #5636): `docker-nginx-full` PR #45
+6. [ ] Don't publish port 81 publicly; admin IP allowlist; force 2FA (section 12)
+
+### P2: One broken thing takes everything down
+7. [ ] One broken config blocks every save/renewal/reload → disable only the broken file (section 8, upstream PRs #6092, #6018–#6021)
+8. [ ] Streams + custom locations crash nginx when the target host is down → `resolver` in `stream {}` + variables in `proxy_pass` (section 8, PRs #5487, #2714; issues #3295, #3970, #6045, #1807)
+9. [ ] Config silently deleted but UI says "Online" (#5735, #5690, #5532) → show real `nginx -t` result (PR #5916) + "regenerate all configs" (PR #6021)
+10. [ ] Deleting a cert in use breaks all its hosts (#3465, #4288) → block delete while in use
+
+### P3: Your SSL renewal problem (Cloudflare)
+11. [ ] Read upstream #2881 workaround to find the real renewal fault
+12. [ ] Lock/queue certbot so runs don't clash ("Another instance of Certbot is already running", #2048)
+13. [ ] Pre-install + pin `certbot-dns-cloudflare` and certbot stack in base image (base TODO section 5)
+14. [ ] Renewal failures: retry with backoff, show status on Certificates page, Discord alert (section 3)
+15. [ ] Real visitor IP behind Cloudflare (`CF-Connecting-IP`) (section 8); needed before any rate limits/bans
+
+### P4: Your port forwarding (Streams) problem
+16. [ ] Validate stream ports (no 80/81/443/duplicates) and show bind errors (section 4)
+17. [ ] UI note: stream ports must be published in docker-compose
+18. [ ] Port ranges, access lists on streams (PR #5211), stream SSL/SNI (#1829)
+
+### P5: Protection (DDoS / bots / exploits)
+19. [ ] Rate limiting per host (PR #5184; #116)
+20. [ ] Ban list + auto-ban + GeoIP blocking (PR #6102; #39, #46)
+21. [ ] Bot challenge page / Anubis-style (#4682) and CrowdSec bouncer (PR #2677)
+22. [ ] ModSecurity + OWASP CRS (base image)
+
+### P6: Most-wanted features
+23. [ ] Backup / restore / export from the web UI (#168, 158 votes)
+24. [ ] Themes + dark mode (#707) (section 1)
+25. [ ] Password-lock page for domains + subdomains (section 2)
+26. [ ] Per-host timeouts, upload size, gzip (#257, #914, #812; PRs #4217, #5816)
+27. [ ] Load balancing (#156; PR #5184), HTTP/3 (#1550; PR #5817)
+28. [ ] RTMP forwarding (section 5) and mail proxy (#1110)
+
+### P7: Build
+29. [x] GitHub Actions Docker build (this PR)
+30. [ ] Trivy scan + pin Actions to SHAs + build from our `docker-nginx-full` fork
+
+---
+
 Plan for the NekoSune fork of Nginx Proxy Manager. Tick items off as they land.
 Each section lists the files to start from.
 
