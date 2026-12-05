@@ -461,6 +461,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Scheme"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Max upload size (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Empty = default (2000 MB). Raise it for big file uploads, lower it to stop huge requests."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Upstream timeout (seconds)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Empty = default (90). Raise it for slow apps, long downloads or uploads."
+	},
 	"hosts": {
 		"defaultMessage": "Hosts"
 	},

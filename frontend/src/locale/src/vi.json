@@ -461,6 +461,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Giao thức"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Dung lượng tải lên tối đa (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Để trống = mặc định (2000 MB). Tăng lên để tải file lớn, giảm xuống để chặn request quá lớn."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Thời gian chờ upstream (giây)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Để trống = mặc định (90). Tăng lên cho ứng dụng chậm, tải xuống hoặc tải lên lâu."
+	},
 	"hosts": {
 		"defaultMessage": "Máy chủ"
 	},

@@ -461,6 +461,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Skeem"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Suurim üleslaadimine (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Tühi = vaikimisi (2000 MB). Suurenda suurte failide jaoks, vähenda hiiglaslike päringute peatamiseks."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Ülesvoolu ajalõpp (sekundites)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Tühi = vaikimisi (90). Suurenda aeglaste rakenduste või pikkade alla- ja üleslaadimiste jaoks."
+	},
 	"hosts": {
 		"defaultMessage": "Hostid"
 	},

@@ -159,6 +159,10 @@ export interface ProxyHost {
 	hstsEnabled: boolean;
 	hstsSubdomains: boolean;
 	trustForwardedProto: boolean;
+	// MB, 0 = global default
+	clientMaxBodySize: number;
+	// seconds, 0 = global default
+	proxyTimeout: number;
 	// Expansions:
 	owner?: User;
 	accessList?: AccessList;

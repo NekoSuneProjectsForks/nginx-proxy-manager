@@ -368,6 +368,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Esquema"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Tamanho máximo de envio (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Vazio = padrão (2000 MB). Aumente para ficheiros grandes, reduza para travar pedidos enormes."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Tempo limite do upstream (segundos)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Vazio = padrão (90). Aumente para aplicações lentas, transferências ou envios longos."
+	},
 	"hosts": {
 		"defaultMessage": "Hosts"
 	},
