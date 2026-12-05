@@ -21,9 +21,9 @@ Most important items from every section below, ranked by impact (security → th
 ### P3: Your SSL renewal problem (Cloudflare)
 11. [ ] Read upstream #2881 workaround to find the real renewal fault
 12. [x] Lock/queue certbot so runs don't clash ("Another instance of Certbot is already running", #2048)
-13. [ ] Pre-install + pin `certbot-dns-cloudflare` and certbot stack in base image (base TODO section 5)
-14. [ ] Renewal failures: retry with backoff, show status on Certificates page, Discord alert (section 3)
-15. [ ] Real visitor IP behind Cloudflare (`CF-Connecting-IP`) (section 8); needed before any rate limits/bans
+13. [x] Pre-install `certbot-dns-cloudflare` at certbot's version in the base image (docker-nginx-full PR #1). Still to do: pin the rest of the certbot stack
+14. [x] Renewal failures back off (1h→24h) and alert via `NPM_ALERT_WEBHOOK_URL` (Discord/Slack). Still to do: show renewal status on the Certificates page
+15. [x] Real visitor IP behind Cloudflare: `NPM_REAL_IP_HEADER=CF-Connecting-IP`
 
 ### P4: Your port forwarding (Streams) problem
 16. [ ] Validate stream ports (no 80/81/443/duplicates) and show bind errors (section 4)
