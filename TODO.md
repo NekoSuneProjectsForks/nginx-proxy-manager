@@ -117,7 +117,52 @@ Needs `nginx-rtmp-module`, which isn't in the base image (`nginxproxymanager/ngi
 - [ ] Windows: document running it with Docker Desktop / WSL2
 - [ ] Keep the fork in sync with upstream `develop` (weekly merge)
 
-## 8. Build and release (fork)
+## 8. Nginx code review: bugs found
+
+Found by reading the templates (`backend/templates/`), the baked-in config (`docker/rootfs/etc/nginx/`) and `backend/internal/nginx.js`.
+
+### High: these break things
+- [ ] **One broken config blocks every save.** `configure()` in `internal/nginx.js` runs `nginx -t` *before* writing the new config, and `reload()` runs it again. If any other host or stream is already broken, every save, cert renewal and reload fails. Fix: find and disable the broken file (rename to `.err`) and carry on, or test only the new file
+- [ ] **Streams with a hostname crash nginx.** `stream.conf` uses `proxy_pass {{ forwarding_host }}:{{ forwarding_port }}` with a literal name, and the `stream {}` block in `nginx.conf` has no `resolver` (`resolvers.conf` is only included in `http {}`). If the target container or hostname is down or unresolvable, `nginx -t` fails, which takes everything down (see above). Fix: include the resolvers in `stream {}` and `set` a variable for the upstream so it's resolved at runtime. This is probably the main reason port forwarding "is completely broken"
+- [ ] **Custom locations have the same problem.** `_location.conf` uses `proxy_pass {{ forward_scheme }}://{{ forward_host }}:...` literally, while the main location uses `$server` variables. A custom location pointing at a stopped container breaks `nginx -t` for every host. Use variables the same way as `proxy.conf`
+- [ ] **Stream ports aren't checked.** You can set `incoming_port` to 80, 81, 443 or a port another stream already uses. nginx then fails on bind. Validate in `internal/stream.js` and show the error
+- [ ] **Real visitor IP is wrong behind Cloudflare.** `nginx.conf` sets `real_ip_header X-Real-IP`, but Cloudflare sends `CF-Connecting-IP`, so logs, access lists and rate limits see Cloudflare's IP. Add a per-host or global "Behind Cloudflare" toggle that uses `CF-Connecting-IP` with the Cloudflare ranges already in `ip_ranges.conf`. Access lists with IP rules don't work properly behind Cloudflare until this is fixed
+
+### Medium: wrong behaviour
+- [ ] **Custom locations forward different headers from the main location.** `_location.conf` sends `X-Forwarded-For $remote_addr`, which drops the proxy chain, and `X-Forwarded-Proto $scheme`, while `proxy.conf` uses `$proxy_add_x_forwarded_for` and `$x_forwarded_proto`. Custom locations should just `include conf.d/include/proxy.conf`-style headers
+- [ ] **Custom locations lose `X-Served-By`** and any server-level `add_header`. `add_header` in a location replaces all inherited ones. The same happens to `add_header` lines in a host's Advanced config: they disappear in `location /` because `proxy.conf` has its own `add_header`. Fix with a shared headers include, or move `X-Served-By` to a `more_set_headers`
+- [ ] **Advanced config `proxy_set_header` at server level is ignored** inside `location /` for the same reason (nginx inheritance). Document it, or add a "headers" field that goes into every location
+- [ ] **WebSocket `Connection` header.** Templates pass `$http_connection` straight through. Use the standard `map $http_upgrade $connection_upgrade` so normal requests get keep-alive and upgrades get `upgrade`
+- [ ] **HSTS always sends `preload`**, even without `includeSubDomains`, which preload requires. Make max-age, subdomains and preload separate options (`_hsts_map.conf`)
+- [ ] **The `_hsts_map.conf` `map` is pasted into every host file.** It works only because each copy is identical. Move it into the baked-in config once
+- [ ] **Redirection hosts** accept codes 300–308, including 300, 304 and 305, which aren't real redirects. Limit to 301/302/303/307/308 and add a "keep query string only" option
+- [ ] **Dead hosts (404)** can't show a custom page. Add a custom HTML / theme page
+- [ ] **Default site** has no option for a custom 443 page; it always drops the handshake (`ssl_reject_handshake`). Add "show default page on HTTPS too" using a self-signed or wildcard cert
+- [ ] **`gzip on` but no `gzip_types`**, so only `text/html` is compressed; JS, CSS, JSON and SVG aren't. Add a sensible `gzip_types` list and a per-host toggle
+- [ ] **`proxy_set_header Accept-Encoding ""`** is set globally, so upstream compression is always turned off. Make it optional
+- [ ] **Asset caching (`assets.conf`)** caches 404s and ignores `Set-Cookie`/`Cache-Control` from the app, which can serve stale or wrong files. Make the cache time configurable, stop caching 404s, and add a "purge cache" button
+- [ ] **Block-exploits rules** (`block-exploits.conf`) are old regexes (e.g. `concat.*\(`) that block normal URLs on some apps. Make each group (SQL, file injection, user agents) toggleable per host, and log matches
+- [ ] **The DHE ciphers in `ssl-ciphers.conf` never get used** because no `ssl_dhparam` is set. Remove them or generate dhparam on first start
+- [ ] **No OCSP stapling** (`ssl_stapling on; ssl_stapling_verify on;`) for Let's Encrypt certs
+- [ ] **Stream SSL** only works for TCP. Show that in the UI and stop letting a cert be picked for UDP-only streams
+- [ ] **When `nginx -t` fails, the error is only stored in `meta.nginx_err`.** Show it clearly on the host row, with a link to the `.err` file contents
+
+### Missing features (nginx side, not already listed in section 6)
+- [ ] Per-host `client_max_body_size` (global is hard-coded at 2000m) and proxy timeouts (hard-coded at 90s)
+- [ ] Per-host proxy buffering on/off (needed for SSE/streaming apps and big downloads)
+- [ ] Upstream HTTPS options: `proxy_ssl_verify`, `proxy_ssl_server_name` (SNI), and custom CA, for backends with self-signed certs
+- [ ] Forward path and "strip path prefix" on the main location, not only on custom locations
+- [ ] Per-host access/error log toggle and log level, plus log rotation size settings
+- [ ] IP allow/deny on streams (TCP/UDP)
+- [ ] `proxy_protocol` support on HTTP hosts and streams (for HAProxy, Cloudflare Spectrum, game servers)
+- [ ] Internal "auth_request" forwarding to external auth (Authelia, Authentik, Cloudflare Access) as a simple option
+- [ ] Custom upstream `Host` header override
+- [ ] Bot/AI-crawler blocking preset (user-agent list) and `robots.txt` override
+- [ ] `stub_status` page for nginx connection stats on the dashboard
+- [ ] "Test config" button that runs `nginx -t` and shows the output
+- [ ] Bulk enable/disable/delete hosts
+
+## 9. Build and release (fork)
 
 - [x] GitHub Actions Docker image build, amd64 + arm64, pushed to GHCR (PR #1)
 - [ ] Make the GHCR package public
