@@ -79,7 +79,8 @@ Template: `backend/templates/stream.conf`, loaded via `include /data/nginx/strea
 
 Needs `nginx-rtmp-module`, which isn't in the base image (`nginxproxymanager/nginx-full:certbot-node`).
 
-- [ ] Build our own base image (fork of `docker-nginx-full`) with `nginx-rtmp-module`, or load it as a dynamic module
+- [ ] Build our own base image with `nginx-rtmp-module`. Fork: [NekoSuneProjectsForks/docker-nginx-full](https://github.com/NekoSuneProjectsForks/docker-nginx-full), plan in its `TODO.md`
+- [ ] Build with `BASE_IMAGE=ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node` once that image exists
 - [ ] Add an `rtmp {}` block to `nginx.conf` that includes `/data/nginx/rtmp/*.conf`
 - [ ] New "RTMP" host type: listen port, application name, stream key protection
 - [ ] Push/relay to several targets at once (Twitch, YouTube, Kick, another server), i.e. multistreaming
@@ -102,7 +103,7 @@ Needs `nginx-rtmp-module`, which isn't in the base image (`nginxproxymanager/ngi
 - [ ] GeoIP country allow/block
 - [ ] Real-IP from Cloudflare (`set_real_ip_from` + `CF-Connecting-IP`) toggle
 - [ ] Wildcard / catch-all default host settings
-- [ ] HTTP/3 (QUIC) if the base image supports it
+- [ ] HTTP/3 (QUIC): the base image already has `http_v3_module`, so it only needs a template option + UDP 443 published
 - [ ] mTLS (client certificate) option
 - [ ] Config preview: show the generated nginx config before saving
 - [ ] Backup and restore of all hosts, certs and settings
@@ -167,7 +168,7 @@ Found by reading the templates (`backend/templates/`), the baked-in config (`doc
 - [x] GitHub Actions Docker image build, amd64 + arm64, pushed to GHCR (PR #1)
 - [ ] Make the GHCR package public
 - [ ] Tag releases (`v2.17.1-neko.1`, ...) so the workflow publishes versioned images
-- [ ] Build the custom base image (for RTMP) in Actions too
+- [ ] Build the custom base image (for RTMP) in Actions too, see the `docker-nginx-full` fork's `TODO.md`
 - [ ] Run backend `node --test` and the frontend vitest in Actions on PRs
 - [ ] Update the README with our image name and the fork's extra features
 
