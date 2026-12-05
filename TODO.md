@@ -14,8 +14,8 @@ Most important items from every section below, ranked by impact (security → th
 
 ### P2: One broken thing takes everything down
 7. [x] One broken config blocks every save/renewal/reload → disable only the broken file (section 8, upstream PRs #6092, #6018–#6021)
-8. [x] Streams + custom locations crash nginx when the target host is down (done for streams and custom locations without a forward path; ones with a forward path still resolve at load) → `resolver` in `stream {}` + variables in `proxy_pass` (section 8, PRs #5487, #2714; issues #3295, #3970, #6045, #1807)
-9. [ ] Config silently deleted but UI says "Online" (#5735, #5690, #5532) → show real `nginx -t` result (PR #5916) + "regenerate all configs" (PR #6021)
+8. [x] Streams + custom locations crash nginx when the target host is down → runtime DNS for streams and custom locations (regex/exact-match locations with a forward path still resolve at load) → `resolver` in `stream {}` + variables in `proxy_pass` (section 8, PRs #5487, #2714; issues #3295, #3970, #6045, #1807)
+9. [x] Config silently deleted but UI says "Online" → status column now uses nginx's result (offline + error tooltip), set-aside configs marked offline. Still to do: "regenerate all configs" button (PR #6021) (#5735, #5690, #5532) → show real `nginx -t` result (PR #5916) + "regenerate all configs" (PR #6021)
 10. [x] Deleting a cert in use breaks all its hosts (#3465, #4288) → already blocked in our code
 
 ### P3: Your SSL renewal problem (Cloudflare)
