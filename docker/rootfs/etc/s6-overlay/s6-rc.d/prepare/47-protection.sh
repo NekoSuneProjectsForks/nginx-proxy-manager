@@ -14,6 +14,13 @@ set -e
 #   NPM_GEOIP_DB             path to a MaxMind GeoLite2-Country .mmdb, e.g. /data/geoip/GeoLite2-Country.mmdb
 #   NPM_GEOIP_BLOCK          country codes to refuse, e.g. "CN,RU"      (needs NPM_GEOIP_DB)
 #   NPM_GEOIP_ALLOW          only these countries get in, e.g. "GB,US"  (needs NPM_GEOIP_DB; wins over BLOCK)
+#   NPM_AUTOBAN              "true": ban IPs that get too many error answers (404 scans, 403, 429, ...)
+#   NPM_AUTOBAN_THRESHOLD    error answers allowed per window before a ban (default 30)
+#   NPM_AUTOBAN_WINDOW       window in seconds (default 60)
+#   NPM_AUTOBAN_TIME         ban length in seconds (default 3600)
+#   NPM_BOT_CHALLENGE        "all", or comma separated domains ("*.example.com" allowed): visitors
+#                            solve a JavaScript proof-of-work once a day before reaching the site
+#   NPM_BOT_CHALLENGE_DIFFICULTY  leading zero hex digits to find, 3-6 (default 4, ~1s on a phone)
 #
 # Private/LAN addresses and Let's Encrypt HTTP challenges are never country-blocked.
 # Uses the real visitor IP, so set NPM_REAL_IP_HEADER behind Cloudflare first.
@@ -23,7 +30,8 @@ log_info 'Protection settings ...'
 HTTP_FILE="/etc/nginx/conf.d/include/protection-http.conf"
 SERVER_FILE="/etc/nginx/conf.d/include/protection-server.conf"
 GEOIP_MODULE_FILE="/etc/nginx/modules/npm-geoip2.conf"
-rm -f "$HTTP_FILE" "$SERVER_FILE" "$GEOIP_MODULE_FILE"
+LUA_CONF_FILE="/etc/nginx/lua/npm_protect_conf.lua"
+rm -f "$HTTP_FILE" "$SERVER_FILE" "$GEOIP_MODULE_FILE" "$LUA_CONF_FILE"
 
 # Prints validated IPs/CIDRs from a comma separated list, one per line; stops on anything else
 ip_list() {
@@ -127,6 +135,68 @@ if [ -n "${NPM_CONN_LIMIT:-}" ]; then
 	SERVER+="limit_conn npm_conn ${NPM_CONN_LIMIT};\nlimit_conn_status 429;\n"
 	ENABLED=1
 	log_info "Connection limit: ${NPM_CONN_LIMIT} per IP"
+fi
+
+# Autoban and bot challenge run in Lua (npm_protect.lua)
+AUTOBAN="false"
+if [ "$(is_true "${NPM_AUTOBAN:-}")" = '1' ]; then
+	AUTOBAN="true"
+	AB_THRESHOLD="${NPM_AUTOBAN_THRESHOLD:-30}"
+	AB_WINDOW="${NPM_AUTOBAN_WINDOW:-60}"
+	AB_TIME="${NPM_AUTOBAN_TIME:-3600}"
+	positive_int NPM_AUTOBAN_THRESHOLD "$AB_THRESHOLD"
+	positive_int NPM_AUTOBAN_WINDOW "$AB_WINDOW"
+	positive_int NPM_AUTOBAN_TIME "$AB_TIME"
+	log_info "Autoban: ${AB_THRESHOLD} error answers in ${AB_WINDOW}s bans an IP for ${AB_TIME}s"
+fi
+CHALLENGE_HOSTS="nil"
+if [ -n "${NPM_BOT_CHALLENGE:-}" ]; then
+	if [ "$(echo "$NPM_BOT_CHALLENGE" | tr '[:upper:]' '[:lower:]')" = "all" ]; then
+		CHALLENGE_HOSTS="true"
+	else
+		CHALLENGE_HOSTS="{"
+		IFS=',' read -ra _hosts <<< "$NPM_BOT_CHALLENGE"
+		for h in "${_hosts[@]}"; do
+			h="$(echo "$h" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+			[ -z "$h" ] && continue
+			if ! [[ "$h" =~ ^(\*\.)?[a-z0-9.-]+$ ]]; then
+				log_fatal "NPM_BOT_CHALLENGE: '${h}' is not a domain (use \"all\" or e.g. \"example.com,*.example.org\")"
+			fi
+			CHALLENGE_HOSTS+="\"${h}\","
+		done
+		CHALLENGE_HOSTS+="}"
+	fi
+	DIFFICULTY="${NPM_BOT_CHALLENGE_DIFFICULTY:-4}"
+	if ! [[ "$DIFFICULTY" =~ ^[3-6]$ ]]; then
+		log_fatal "NPM_BOT_CHALLENGE_DIFFICULTY must be 3, 4, 5 or 6"
+	fi
+	log_info "Bot challenge on: ${NPM_BOT_CHALLENGE} (difficulty ${DIFFICULTY})"
+fi
+if [ "$AUTOBAN" = "true" ] || [ "$CHALLENGE_HOSTS" != "nil" ]; then
+	# New secret on every start: signs challenge cookies (visitors re-solve after a restart)
+	LUA_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+	umask 077
+	cat > "$LUA_CONF_FILE" <<LUA
+-- Generated at startup from NPM_AUTOBAN* / NPM_BOT_CHALLENGE* env vars. Do not edit.
+return {
+	secret = "${LUA_SECRET}",
+	autoban = ${AUTOBAN},
+	autoban_threshold = ${AB_THRESHOLD:-30},
+	autoban_window = ${AB_WINDOW:-60},
+	autoban_time = ${AB_TIME:-3600},
+	autoban_statuses = { [400] = true, [401] = true, [403] = true, [404] = true, [405] = true, [429] = true, [444] = true },
+	challenge_hosts = ${CHALLENGE_HOSTS},
+	challenge_difficulty = ${DIFFICULTY:-4},
+	challenge_ttl = 86400,
+}
+LUA
+	umask 022
+	HTTP+="lua_shared_dict npm_protect 20m;\nlua_package_path \"/etc/nginx/lua/?.lua;;\";\n"
+	# Loaded once by the master process (as root), so the secret file can stay private
+	HTTP+="init_by_lua_block {\n\trequire(\"npm_protect\")\n}\n"
+	SERVER+="access_by_lua_block {\n\trequire(\"npm_protect\").access()\n}\n"
+	SERVER+="log_by_lua_block {\n\trequire(\"npm_protect\").log()\n}\n"
+	ENABLED=1
 fi
 
 if [ "$ENABLED" = "1" ]; then

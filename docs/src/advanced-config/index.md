@@ -363,3 +363,25 @@ These apply to every proxy, redirection and 404 host. Nothing changes unless you
 - If you set country blocking, remove any `load_module ... ngx_http_geoip2_module.so` line you added to `root_top.conf` yourself, as NPM now loads it.
 - Invalid values stop the container from starting, with a message saying which setting is wrong.
 - These limit Layer 7 (HTTP) attacks. Floods that fill your internet connection have to be stopped before they reach you (e.g. Cloudflare proxy or your host's DDoS filter).
+
+### Automatic banning (like fail2ban)
+
+```yml
+    environment:
+      NPM_AUTOBAN: 'true'
+      NPM_AUTOBAN_THRESHOLD: '30'   # error answers (400/401/403/404/405/429/444)...
+      NPM_AUTOBAN_WINDOW: '60'      # ...within this many seconds...
+      NPM_AUTOBAN_TIME: '3600'      # ...ban the IP for this long
+```
+
+Scanners probing for `/wp-login.php`, `/.env` and the like, brute-force attempts and IPs that keep hitting the rate limit get refused (connection closed) for the ban time. Bans show in the nginx error log as `[npm-autoban]`. `NPM_TRUSTED_IPS` are never banned. Bans are kept in memory, so a restart clears them.
+
+### Bot challenge ("checking your browser" page)
+
+```yml
+    environment:
+      NPM_BOT_CHALLENGE: 'example.com,*.example.org'   # or 'all'
+      NPM_BOT_CHALLENGE_DIFFICULTY: '4'                # 3-6, default 4 (about a second on a phone)
+```
+
+Visitors to those domains first get a short "Checking your browser…" page that solves a small proof-of-work in JavaScript, then a cookie that lets them through for a day. Bots and scrapers that don't run JavaScript never reach the site (similar to Anubis or Cloudflare's challenge). API clients, apps and RSS readers can't pass it either, so only list domains that people visit in a browser. Let's Encrypt challenges and `NPM_TRUSTED_IPS` skip it.
