@@ -33,20 +33,20 @@ Most important items from every section below, ranked by impact (security → th
 ### P5: Protection (DDoS / bots / exploits)
 19. [x] Rate + connection limits for all hosts: `NPM_RATE_LIMIT`, `NPM_CONN_LIMIT`, `NPM_TRUSTED_IPS`. Still to do: per-host values in the UI (PR #5184)
 20. [ ] ~~Static IP blocklist (`NPM_BLOCKED_IPS`) and country blocking (`NPM_GEOIP_BLOCK`/`NPM_GEOIP_ALLOW`)~~ done. Still to do: automatic banning + ban list page (PR #6102)
-21. [ ] Bot challenge page / Anubis-style (#4682) and CrowdSec bouncer (PR #2677)
-22. [ ] ModSecurity + OWASP CRS (base image)
+21. [x] Bot challenge page (`NPM_BOT_CHALLENGE`, JS proof-of-work) + automatic banning (`NPM_AUTOBAN`). Still to do: CrowdSec bouncer (needs lua-resty-http in base image) and a ban list page in the UI
+22. [ ] ModSecurity + OWASP CRS: must be compiled into the base image first (docker-nginx-full TODO section 7)
 
 ### P6: Most-wanted features
-23. [ ] Backup / restore / export from the web UI (#168, 158 votes)
+23. [x] Backup download in Settings → Backup (`GET /api/backup`), restore steps in docs. Still to do: restore by upload
 24. [ ] Themes + dark mode (#707) (section 1)
 25. [ ] Password-lock page for domains + subdomains (section 2)
-26. [ ] Per-host timeouts, upload size, gzip (#257, #914, #812; PRs #4217, #5816)
+26. [x] Per-host upload size + upstream timeout. Still to do: per-host gzip (#812)
 27. [ ] Load balancing (#156; PR #5184), HTTP/3 (#1550; PR #5817)
 28. [ ] RTMP forwarding (section 5) and mail proxy (#1110)
 
 ### P7: Build
 29. [x] GitHub Actions Docker build (this PR)
-30. [ ] Trivy scan + pin Actions to SHAs + build from our `docker-nginx-full` fork
+30. [x] Trivy scan in both repos; base image builds to GHCR (docker-nginx-full PR #1); NPM uses it when repository variable `NPM_BASE_IMAGE` is set. Still to do: pin Actions to SHAs
 
 ---
 
