@@ -266,3 +266,50 @@ And you'll probably want to expose that port as well
 ```
 
 Then you'll be able to access admin UI at `http://localhost:8000`
+
+## Securing the Admin UI
+
+Anyone who can log in to the admin UI controls every site behind it, so keep it off the public internet.
+
+### Only publish port 81 to your own network
+
+Bind the admin port to localhost, a LAN address or a VPN address instead of every interface:
+
+```yml
+    ports:
+      - '80:80'
+      - '443:443'
+      # Only reachable from this machine (use an SSH tunnel or a VPN to get to it)
+      - '127.0.0.1:81:81'
+      # ...or only from your LAN address, e.g.
+      # - '192.168.1.10:81:81'
+```
+
+### Allow only certain IPs
+
+`NPM_ADMIN_ALLOWED_IPS` is a comma separated list of IP addresses or CIDR ranges. Anyone else gets `403` on the admin port. The container won't start if an entry isn't a valid address.
+
+```yml
+    environment:
+      NPM_ADMIN_ALLOWED_IPS: '192.168.1.0/24,10.8.0.0/24'
+```
+
+### Require two-factor authentication
+
+`NPM_REQUIRE_2FA` makes 2FA mandatory: `admins` for admin users only, or `all` for every user. Users who haven't turned 2FA on can still log in and set it up from their profile, but every other action is refused until they do.
+
+```yml
+    environment:
+      NPM_REQUIRE_2FA: 'admins'
+```
+
+### Using the admin UI from another address
+
+The API only accepts browser requests from the admin UI's own address. If you load the UI from a different origin (for example a dashboard that embeds it), list that origin:
+
+```yml
+    environment:
+      CORS_ALLOWED_ORIGINS: 'https://npm.example.com'
+```
+
+The admin UI keeps its login in an HttpOnly cookie, so scripts on the page can't read it. Scripts and tools that call the API with `Authorization: Bearer <token>` work as before.
