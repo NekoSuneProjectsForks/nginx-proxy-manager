@@ -782,6 +782,9 @@
 	"stream.incoming-port": {
 		"defaultMessage": "Porta de Entrada"
 	},
+	"stream.incoming-port.docker-hint": {
+		"defaultMessage": "No Docker, esta porta também precisa ser publicada no arquivo compose, ex.: \"{port}:{port}\" e \"{port}:{port}/udp\" para UDP, e depois recriar o contêiner. Sem isso, o stream não recebe nada."
+	},
 	"streams": {
 		"defaultMessage": "Streams"
 	},

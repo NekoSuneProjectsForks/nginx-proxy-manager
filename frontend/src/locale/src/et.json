@@ -782,6 +782,9 @@
 	"stream.incoming-port": {
 		"defaultMessage": "Sisendport"
 	},
+	"stream.incoming-port.docker-hint": {
+		"defaultMessage": "Dockeris tuleb see port avaldada ka compose-failis, nt \"{port}:{port}\" ja UDP jaoks \"{port}:{port}/udp\", seejärel konteiner uuesti luua. Muidu ei jõua voogu midagi."
+	},
 	"streams": {
 		"defaultMessage": "Vood"
 	},

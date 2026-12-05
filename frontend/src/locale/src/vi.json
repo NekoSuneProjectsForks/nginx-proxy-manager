@@ -782,6 +782,9 @@
 	"stream.incoming-port": {
 		"defaultMessage": "Cổng vào"
 	},
+	"stream.incoming-port.docker-hint": {
+		"defaultMessage": "Với Docker, cổng này cũng phải được publish trong file compose, ví dụ \"{port}:{port}\" và \"{port}:{port}/udp\" cho UDP, rồi tạo lại container. Nếu không, stream sẽ không nhận được gì."
+	},
 	"streams": {
 		"defaultMessage": "Luồng TCP/UDP"
 	},
