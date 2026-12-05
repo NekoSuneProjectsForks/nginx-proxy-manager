@@ -275,6 +275,67 @@ Tip: many PRs can be cherry-picked straight into the fork: `git fetch upstream p
 - [ ] Run backend `node --test` and the frontend vitest in Actions on PRs
 - [ ] Update the README with our image name and the fork's extra features
 
+## 11. DDoS and exploit protection
+
+Honest limit first: nginx on your own box can stop **Layer 7** floods (lots of HTTP requests) and slow attacks, but **Layer 3/4** floods (UDP/SYN floods that fill your internet line) have to be stopped before they reach you: Cloudflare proxy (orange cloud), your host's DDoS filter, or a VPS/tunnel in front. Plan for both.
+
+Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
+
+### Protection levels per host (UI)
+- [ ] New "Protection" tab on proxy hosts with presets: **Off / Basic / Strong / Under attack**, plus custom values
+- [ ] Global defaults in Settings, overridable per host
+- [ ] "Under attack" button on the dashboard that switches every host (or chosen hosts) to the strongest level at once
+
+### Layer 7 rate limiting (built into nginx)
+- [ ] `limit_req_zone` per IP (`$binary_remote_addr`) with per-host rate and burst (`limit_req ... burst=N nodelay`)
+- [ ] `limit_conn` per IP and per host (max connections at once)
+- [ ] Separate, stricter limits for login/API paths (`/login`, `/wp-login.php`, `/api/`)
+- [ ] Return `429` with a themed "slow down" page
+- [ ] Whitelist IPs/ranges that are never limited (your own IP, LAN, monitoring)
+- [ ] Must use the real visitor IP behind Cloudflare first (section 8 "Real visitor IP is wrong"), or everyone gets limited as one Cloudflare IP
+
+### Slow attacks (Slowloris, slow POST)
+- [ ] Tighten `client_header_timeout`, `client_body_timeout`, `send_timeout`, `keepalive_timeout` (now 90s globally) for protected hosts
+- [ ] Limit `large_client_header_buffers` and `client_max_body_size` per host (global is 2000m)
+- [ ] `reset_timedout_connection on`
+
+### Bot challenge page ("checking your browser")
+- [ ] Lua JavaScript / proof-of-work challenge (OpenResty Lua is already in the base image): visitor solves it once, gets a signed cookie, then passes freely
+- [ ] Only show it in "Under attack" mode or to IPs over the rate limit
+- [ ] Skip for verified search engines and for API/websocket paths (option)
+- [ ] Themed like the password lock page (section 2); can share the same cookie-signing code
+- [ ] Optional captcha (Turnstile / hCaptcha) instead of proof-of-work
+
+### Automatic banning
+- [ ] **CrowdSec** integration (nginx Lua bouncer + CrowdSec agent reading `/data/logs/*`): shared blocklists plus auto-bans for scanners, brute force and floods
+- [ ] Simple built-in option without CrowdSec: Lua `lua_shared_dict` ban list for IPs that keep hitting limits, ban time configurable
+- [ ] Fail2ban-friendly log format option, and docs for running fail2ban on the host
+- [ ] Banned IP list page in the UI with unban button
+
+### Exploit / attack filtering (WAF)
+- [ ] **ModSecurity + OWASP Core Rule Set** per host: Off / Detect only / Block, with paranoia level 1–4
+- [ ] Rule exclusions per host (apps like Nextcloud and WordPress need known CRS exclusions)
+- [ ] Replace or extend `block-exploits.conf` (old regexes, see section 8) with CRS
+- [ ] Block common scanner paths: `/.env`, `/.git`, `wp-admin` on non-WordPress hosts, `phpmyadmin`, `/cgi-bin`
+- [ ] Block bad/empty user agents and known vulnerability scanners (sqlmap, nikto, masscan, zgrab)
+- [ ] Block request methods the app doesn't use (`TRACE`, `TRACK`, `CONNECT`)
+- [ ] Security headers preset: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, optional CSP
+- [ ] GeoIP country block / allow per host (GeoIP2 module is already in the base image)
+
+### Streams (TCP/UDP port forwards)
+- [ ] `limit_conn` in the `stream {}` block per IP for each stream
+- [ ] Per-stream allow/deny and GeoIP country block
+- [ ] Note in the UI: UDP game-server floods can't really be stopped by nginx; use a provider with DDoS filtering
+
+### Monitoring and alerts
+- [ ] Dashboard: requests/sec, 429s, blocked requests, top IPs, top countries (from logs or `stub_status` / Lua counters)
+- [ ] Discord webhook alert when a host gets a spike or "Under attack" turns on (can go to the Nekumi bot)
+- [ ] Optional auto "Under attack" when requests/sec passes a threshold, auto-off after it calms down
+
+### Upstream items already covering parts of this
+- [ ] Docker-nginx-full PR #3 (ModSecurity) and #8 (CrowdSec bouncer), issues #17, #26
+- [ ] NPM PR #6090 (don't cache responses that set cookies) and the block-exploits notes in section 8
+
 ---
 
 ### Rules to keep in mind
