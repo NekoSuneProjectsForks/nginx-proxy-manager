@@ -159,6 +159,10 @@ export interface ProxyHost {
 	hstsEnabled: boolean;
 	hstsSubdomains: boolean;
 	trustForwardedProto: boolean;
+	// MB, 0 = global default
+	clientMaxBodySize: number;
+	// seconds, 0 = global default
+	proxyTimeout: number;
 	// Expansions:
 	owner?: User;
 	accessList?: AccessList;
@@ -221,9 +225,11 @@ export interface Stream {
 	meta: Record<string, any>;
 	enabled: boolean;
 	certificateId: number;
+	accessListId: number;
 	// Expansions:
 	owner?: User;
 	certificate?: Certificate;
+	accessList?: AccessList;
 }
 
 export interface Setting {

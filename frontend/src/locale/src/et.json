@@ -461,6 +461,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Skeem"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Suurim üleslaadimine (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Tühi = vaikimisi (2000 MB). Suurenda suurte failide jaoks, vähenda hiiglaslike päringute peatamiseks."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Ülesvoolu ajalõpp (sekundites)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Tühi = vaikimisi (90). Suurenda aeglaste rakenduste või pikkade alla- ja üleslaadimiste jaoks."
+	},
 	"hosts": {
 		"defaultMessage": "Hostid"
 	},
@@ -734,6 +746,18 @@
 	"settings": {
 		"defaultMessage": "Seaded"
 	},
+	"settings.backup": {
+		"defaultMessage": "Varukoopia"
+	},
+	"settings.backup.description": {
+		"defaultMessage": "Laadi alla kõik, mida on vaja selle serveri taastamiseks: hostid, vood, ligipääsuloendid, kohandatud seadistused, kõik SSL-sertifikaadid ja andmebaasi koopia. Logisid ei lisata. Hoia faili turvalises kohas: see sisaldab sinu privaatvõtmeid."
+	},
+	"settings.backup.download": {
+		"defaultMessage": "Laadi varukoopia alla"
+	},
+	"settings.backup.restore-help": {
+		"defaultMessage": "Taastamiseks: peata konteiner, paki data/ lahti /data köitesse ja etc/letsencrypt/ kausta /etc/letsencrypt (SQLite puhul kopeeri ka npm-backup/database.sqlite faili /data/database.sqlite), seejärel käivita see uuesti."
+	},
 	"settings.default-site": {
 		"defaultMessage": "Vaikesait"
 	},
@@ -781,6 +805,9 @@
 	},
 	"stream.incoming-port": {
 		"defaultMessage": "Sisendport"
+	},
+	"stream.incoming-port.docker-hint": {
+		"defaultMessage": "Dockeris tuleb see port avaldada ka compose-failis, nt \"{port}:{port}\" ja UDP jaoks \"{port}:{port}/udp\", seejärel konteiner uuesti luua. Muidu ei jõua voogu midagi."
 	},
 	"streams": {
 		"defaultMessage": "Vood"

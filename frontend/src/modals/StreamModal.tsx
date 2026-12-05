@@ -3,7 +3,7 @@ import { Field, Form } from "formik";
 import { type ReactNode, useState } from "react";
 import { Alert } from "react-bootstrap";
 import Modal from "react-bootstrap/Modal";
-import { Button, Loading, SSLCertificateField, SSLOptionsFields } from "src/components";
+import { AccessField, Button, Loading, SSLCertificateField, SSLOptionsFields } from "src/components";
 import { FormModal } from "src/components/Form";
 import { useSetStream, useStream } from "src/hooks";
 import { intl, T } from "src/locale";
@@ -71,6 +71,7 @@ const StreamModal = EasyModal.create(({ id, visible, remove }: Props) => {
 							tcpForwarding: data?.tcpForwarding,
 							udpForwarding: data?.udpForwarding,
 							certificateId: data?.certificateId,
+							accessListId: data?.accessListId || 0,
 							meta: data?.meta || {},
 						} as any
 					}
@@ -135,6 +136,12 @@ const StreamModal = EasyModal.create(({ id, visible, remove }: Props) => {
 																placeholder="eg: 8080"
 																{...field}
 															/>
+															<small className="form-hint">
+																<T
+																	id="stream.incoming-port.docker-hint"
+																	data={{ port: field.value || "8080" }}
+																/>
+															</small>
 															{form.errors.incomingPort ? (
 																<div className="invalid-feedback">
 																	{form.errors.incomingPort &&
@@ -215,6 +222,7 @@ const StreamModal = EasyModal.create(({ id, visible, remove }: Props) => {
 														</Field>
 													</div>
 												</div>
+												<AccessField />
 												<div className="my-3">
 													<h3 className="py-2">
 														<T id="host.flags.protocols" />

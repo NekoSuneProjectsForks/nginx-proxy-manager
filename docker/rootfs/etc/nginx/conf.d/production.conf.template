@@ -5,6 +5,9 @@ server {
 
 	server_name nginxproxymanager;
 	root /app/frontend;
+
+	# Optional IP allowlist from NPM_ADMIN_ALLOWED_IPS
+	include /etc/nginx/conf.d/include/admin-allow[.]conf;
 	access_log /dev/null;
 
 	location /api {

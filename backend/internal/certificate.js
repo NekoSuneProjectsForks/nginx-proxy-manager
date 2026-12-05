@@ -7,6 +7,7 @@ import moment from "moment";
 import { ProxyAgent } from "proxy-agent";
 import tempWrite from "temp-write";
 import dnsPlugins from "../certbot/dns-plugins.json" with { type: "json" };
+import { sendAlert } from "../lib/alerts.js";
 import { installPlugin } from "../lib/certbot.js";
 import { useLetsencryptServer, useLetsencryptStaging } from "../lib/config.js";
 import error from "../lib/error.js";
@@ -164,9 +165,19 @@ const certbotFailureMessage = (stderr, dnsProvider, secrets) => {
  * @param   {String} [credentials]  The DNS credentials file contents, so its values are redacted from errors
  * @returns {Promise}
  */
+// Certbot holds a global lock, so two runs at once (the hourly renewal timer and a manual
+// renew/request) fail with "Another instance of Certbot is already running" (#2048).
+// Every certbot call goes through this queue so they run one at a time.
+let certbotQueue = Promise.resolve();
+const queueCertbot = (fn) => {
+	const run = certbotQueue.then(fn, fn);
+	certbotQueue = run.catch(() => {});
+	return run;
+};
+
 const runCertbot = async (args, opts, dnsProvider, credentials) => {
 	try {
-		return await utils.execFile(certbotCommand, args, opts);
+		return await queueCertbot(() => utils.execFile(certbotCommand, args, opts));
 	} catch (err) {
 		if (err instanceof error.CommandError) {
 			const secrets = credentialValues(credentials);
@@ -189,6 +200,44 @@ const internalCertificate = {
 	interval: null,
 	intervalProcessing: false,
 	renewBeforeExpirationBy: [30, "days"],
+
+	// Certificate id → { failures, nextAttempt, lastAlert } for automatic renewals
+	renewFailures: new Map(),
+
+	/**
+	 * A renewal worked: forget its failures and say so if it had been failing.
+	 */
+	onRenewSuccess: (certificate) => {
+		const state = internalCertificate.renewFailures.get(certificate.id);
+		internalCertificate.renewFailures.delete(certificate.id);
+		if (state) {
+			sendAlert(
+				`Certificate #${certificate.id} (${certificate.nice_name}) renewed after ${state.failures} failed attempt(s).`,
+			);
+		}
+	},
+
+	/**
+	 * A renewal failed: retry after 1h, 2h, 4h ... up to 24h, and alert on the first failure,
+	 * then at most once a day (or every run once the certificate has expired or is under 7 days).
+	 */
+	onRenewFailure: (certificate, err) => {
+		const prev = internalCertificate.renewFailures.get(certificate.id) || { failures: 0, lastAlert: 0 };
+		const failures = prev.failures + 1;
+		const waitHours = Math.min(2 ** (failures - 1), 24);
+		const state = { failures, nextAttempt: Date.now() + waitHours * 3600 * 1000, lastAlert: prev.lastAlert };
+		const expiresIn = moment(certificate.expires_on).diff(moment(), "days");
+		const urgent = expiresIn < 7;
+		if (failures === 1 || urgent || Date.now() - prev.lastAlert > 24 * 3600 * 1000) {
+			state.lastAlert = Date.now();
+			const when = expiresIn < 0 ? "has EXPIRED" : `expires in ${expiresIn} day(s)`;
+			sendAlert(
+				`Renewal failed for certificate #${certificate.id} (${certificate.nice_name}), which ${when}. Attempt ${failures}, next try in ${waitHours}h. Error: ${err?.message || err}`,
+			);
+		}
+		internalCertificate.renewFailures.set(certificate.id, state);
+		logger.warn(`Certificate #${certificate.id}: renewal failure ${failures}, next try in ${waitHours}h`);
+	},
 
 	initTimer: () => {
 		logger.info("Let's Encrypt Renewal Timer initialized");
@@ -233,6 +282,12 @@ const internalCertificate = {
 					let renewed = 0;
 
 					certificates.forEach((certificate) => {
+						// Back off after failures so a broken cert doesn't hit Let's Encrypt's
+						// failed-validation rate limit every hour
+						const state = internalCertificate.renewFailures.get(certificate.id);
+						if (state && Date.now() < state.nextAttempt) {
+							return;
+						}
 						sequence = sequence.then(() =>
 							internalCertificate
 								.renew(
@@ -248,10 +303,12 @@ const internalCertificate = {
 								)
 								.then(() => {
 									renewed++;
+									internalCertificate.onRenewSuccess(certificate);
 								})
 								.catch((err) => {
 									// Don't want to stop the train here, just log the error
 									logger.error(err.message);
+									return internalCertificate.onRenewFailure(certificate, err);
 								}),
 						);
 					});
@@ -707,7 +764,8 @@ const internalCertificate = {
 	 * @returns {Promise}
 	 */
 	writeCustomCert: async (certificate) => {
-		logger.info("Writing Custom Certificate:", certificate);
+		// Never log the certificate object: meta holds the private key (#5545)
+		logger.info(`Writing Custom Certificate #${certificate.id}`);
 
 		const dir = `/data/custom_ssl/npm-${certificate.id}`;
 

@@ -5,6 +5,7 @@ import {
 	getToken,
 	isTwoFactorChallenge,
 	loginAsUser,
+	logout as logoutApi,
 	refreshToken,
 	verify2FA,
 	type TokenResponse,
@@ -75,7 +76,13 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }: Props)
 		window.location.reload();
 	};
 
-	const logout = () => {
+	const logout = async () => {
+		try {
+			// Clear the HttpOnly login cookie on the server
+			await logoutApi();
+		} catch (e) {
+			console.error("Logout request failed", e);
+		}
 		if (AuthStore.count() >= 2) {
 			AuthStore.drop();
 			queryClient.clear();

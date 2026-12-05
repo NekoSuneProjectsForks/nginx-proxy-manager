@@ -9,7 +9,7 @@ import {
 	EmptyData,
 	GravatarFormatter,
 	HasPermission,
-	TrueFalseFormatter,
+	NginxStatusFormatter,
 } from "src/components";
 import { type Features, features } from "src/components/Table/features";
 import { TableLayout } from "src/components/Table/TableLayout";
@@ -92,11 +92,17 @@ export default function Table({
 					return <AccessListFormatter access={info.getValue()} />;
 				},
 			}),
-			columnHelper.accessor((row: any) => row.enabled, {
+			columnHelper.accessor((row: any) => row, {
 				id: "enabled",
 				header: intl.formatMessage({ id: "column.status" }),
 				cell: (info: any) => {
-					return <TrueFalseFormatter value={info.getValue()} trueLabel="online" falseLabel="offline" />;
+					return (
+						<NginxStatusFormatter
+							enabled={info.getValue().enabled}
+							nginxOnline={info.getValue().meta?.nginxOnline}
+							nginxErr={info.getValue().meta?.nginxErr}
+						/>
+					);
 				},
 			}),
 			columnHelper.display({

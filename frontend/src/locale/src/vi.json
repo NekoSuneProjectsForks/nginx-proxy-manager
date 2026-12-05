@@ -461,6 +461,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Giao thức"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Dung lượng tải lên tối đa (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Để trống = mặc định (2000 MB). Tăng lên để tải file lớn, giảm xuống để chặn request quá lớn."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Thời gian chờ upstream (giây)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Để trống = mặc định (90). Tăng lên cho ứng dụng chậm, tải xuống hoặc tải lên lâu."
+	},
 	"hosts": {
 		"defaultMessage": "Máy chủ"
 	},
@@ -734,6 +746,18 @@
 	"settings": {
 		"defaultMessage": "Cài đặt"
 	},
+	"settings.backup": {
+		"defaultMessage": "Sao lưu"
+	},
+	"settings.backup.description": {
+		"defaultMessage": "Tải về mọi thứ cần để dựng lại máy chủ này: host, stream, danh sách truy cập, cấu hình tùy chỉnh, toàn bộ chứng chỉ SSL và bản sao cơ sở dữ liệu. Không bao gồm log. Hãy cất file ở nơi an toàn: nó chứa khóa riêng của bạn."
+	},
+	"settings.backup.download": {
+		"defaultMessage": "Tải bản sao lưu"
+	},
+	"settings.backup.restore-help": {
+		"defaultMessage": "Để khôi phục: dừng container, giải nén data/ vào volume /data và etc/letsencrypt/ vào /etc/letsencrypt (với SQLite, chép thêm npm-backup/database.sqlite thành /data/database.sqlite), rồi khởi động lại."
+	},
 	"settings.default-site": {
 		"defaultMessage": "Trang web mặc định"
 	},
@@ -781,6 +805,9 @@
 	},
 	"stream.incoming-port": {
 		"defaultMessage": "Cổng vào"
+	},
+	"stream.incoming-port.docker-hint": {
+		"defaultMessage": "Với Docker, cổng này cũng phải được publish trong file compose, ví dụ \"{port}:{port}\" và \"{port}:{port}/udp\" cho UDP, rồi tạo lại container. Nếu không, stream sẽ không nhận được gì."
 	},
 	"streams": {
 		"defaultMessage": "Luồng TCP/UDP"

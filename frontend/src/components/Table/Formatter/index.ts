@@ -6,6 +6,7 @@ export * from "./DomainsFormatter";
 export * from "./EmailFormatter";
 export * from "./EventFormatter";
 export * from "./GravatarFormatter";
+export * from "./NginxStatusFormatter";
 export * from "./RolesFormatter";
 export * from "./TrueFalseFormatter";
 export * from "./ValueWithDateFormatter";
