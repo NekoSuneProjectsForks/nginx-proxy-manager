@@ -164,9 +164,19 @@ const certbotFailureMessage = (stderr, dnsProvider, secrets) => {
  * @param   {String} [credentials]  The DNS credentials file contents, so its values are redacted from errors
  * @returns {Promise}
  */
+// Certbot holds a global lock, so two runs at once (the hourly renewal timer and a manual
+// renew/request) fail with "Another instance of Certbot is already running" (#2048).
+// Every certbot call goes through this queue so they run one at a time.
+let certbotQueue = Promise.resolve();
+const queueCertbot = (fn) => {
+	const run = certbotQueue.then(fn, fn);
+	certbotQueue = run.catch(() => {});
+	return run;
+};
+
 const runCertbot = async (args, opts, dnsProvider, credentials) => {
 	try {
-		return await utils.execFile(certbotCommand, args, opts);
+		return await queueCertbot(() => utils.execFile(certbotCommand, args, opts));
 	} catch (err) {
 		if (err instanceof error.CommandError) {
 			const secrets = credentialValues(credentials);
