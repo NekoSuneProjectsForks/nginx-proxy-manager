@@ -163,7 +163,110 @@ Found by reading the templates (`backend/templates/`), the baked-in config (`doc
 - [ ] "Test config" button that runs `nginx -t` and shows the output
 - [ ] Bulk enable/disable/delete hosts
 
-## 9. Build and release (fork)
+## 9. Upstream open issues and PRs (checked 2026-12-05)
+
+From [NginxProxyManager/nginx-proxy-manager](https://github.com/NginxProxyManager/nginx-proxy-manager).
+**PRs:** all 217 open ones were read (via git; descriptions below come from each PR's latest commit, so wording may differ from the PR title).
+**Issues:** 675 are open, but only the newest 25 could be read from here (GitHub blocks the other pages). Go through the rest by hand: https://github.com/NginxProxyManager/nginx-proxy-manager/issues?q=is%3Aopen+sort%3Areactions-%2B1-desc
+
+Tip: many PRs can be cherry-picked straight into the fork: `git fetch upstream pull/<n>/head:pr-<n>`.
+
+### Issues (newest 25)
+- [ ] #6059 Crash loop after update: `unknown "hsts_header" variable` in old Advanced configs. Fix in PR #6085
+- [ ] #6063 Image ships both `dev.conf` and `production.conf` listening on 81
+- [ ] #6045 Make upstream hostname resolution optional at startup for streams (same as section 8 "Streams with a hostname crash nginx")
+- [ ] #5883 Custom location with a host that doesn't exist fails silently (same as section 8 "Custom locations")
+- [ ] #5918 "nginx PID not found", hosts can't be updated until restart
+- [ ] #5897 Can't bind() on 443
+- [ ] #5895 Missing `/tmp/nginx` makes NPM fail. Fix in PR #5914
+- [ ] #5960 `could not build map_hash, increase map_hash_bucket_size`. Add `map_hash_bucket_size` to `nginx.conf`
+- [ ] #5893 `auth_request` timeouts (504) with Tinyauth after an update
+- [ ] #6048 "Internal Error" with no logs. See PR #5570 (`VERBOSE_ERRORS`)
+- [ ] #6064 Unclear validation error for custom location with trailing whitespace. Fix in PR #6065
+- [ ] #6027 Redirection host form strips the colon from `https://`
+- [ ] #5867 Browser autofill in the Access List auth tab silently adds Basic Auth
+- [ ] #5950 Custom 403 error page (fits the themed error pages in section 6)
+- [ ] #6037 Combine several access lists on one host
+- [ ] #6032 Custom ACME directory URL + External Account Binding (ZeroSSL, Google, etc.)
+- [ ] #6031 Update DNS challenge credentials via API without reissuing the cert (helps the Cloudflare token problem)
+- [ ] #6041 MiniCA (own internal CA) support
+- [ ] #5963 Base image CVEs (24 comments). Fix in the `docker-nginx-full` fork (see its PR #45)
+- [ ] #5606 (pinned) Certbot error `crypto.X509Extension`
+- [ ] DNS provider requests: #5942, #5912 (ip-projects), #5896 (DNSExit)
+
+### PRs: nginx config / templates (most useful for us)
+- [ ] #6092 Take broken hosts offline in `bulkGenerateConfigs` (same as section 8 "One broken config blocks every save")
+- [ ] #5916 Show nginx config errors for proxy hosts in the UI
+- [ ] #2714 Use variables for `proxy_pass` (fixes custom locations to stopped containers)
+- [ ] #4348, #1844 Use `$proxy_add_x_forwarded_for` / proper headers in custom locations
+- [ ] #5890 Bracket IPv6 hosts in custom locations
+- [ ] #5697 Custom locations take precedence over the cached-asset regex
+- [ ] #6090 Don't cache asset responses that set a cookie
+- [ ] #5815 Configurable asset cache lifetime per host
+- [ ] #5816 Per-host gzip controls
+- [ ] #5714 Fix invalid HSTS policy (`preload` without `includeSubDomains`)
+- [ ] #6085 Keep the old `$hsts_header` variable working
+- [ ] #4262 Move the per-host `map` into the baked-in config once
+- [ ] #5881 Preserve forwarded Host; #5551 `use_http_host` flag; #3247 Host should be `$proxy_host`
+- [ ] #3929 Real IP from `X-Forwarded-For` instead of `X-Real-IP`; #3589, #3819 forwarded proto handling
+- [ ] #5208 Check access list before the force-SSL redirect; #2038, #3325, #4275, #5117 `force-ssl.conf` fixes
+- [ ] #2816 Include custom config inside `location /`
+- [ ] #5914 Recreate `/tmp/nginx/body` before `nginx -t`
+- [ ] #6101 Reload nginx after the first IP ranges fetch
+- [ ] #5544 SSL for the default site
+- [ ] #5587 HTTP/3 support
+- [ ] #6062 Configurable HTTPS port for proxy host links
+- [ ] #5672 Admin UI port 81 → 8081 (check what this really changes before taking it)
+- [ ] #2611 Better handling when listen port isn't 80/443
+
+### PRs: streams / load balancing
+- [ ] #3841 Streams: least-connections and `max_fails` with several upstreams
+- [ ] #4105, #5511 `proxy_protocol` for proxy hosts and streams
+- [ ] #6049 Names for streams
+- [ ] #5212 Custom ports
+- [ ] #5727, #4505 Load balancing (with translations)
+
+### PRs: SSL / certificates
+- [ ] #6106 RSA 3072/4096 key sizes; #6105 fix ECDSA label (P-384); #4762 key type via env vars
+- [ ] #5348 Paste PEM content for custom certs; #4311 "add custom certificate" button
+- [ ] #5377 Edit certificates; #5443 Bulk delete unused/expired certs
+- [ ] #5716 Auto-pick cert from typed domains; #5717 warn when the cert doesn't cover the domains
+- [ ] #5959 Don't return raw nginx output from cert uploads; #6089 cert `nice_name` length
+- [ ] #5706 Replace the Oracle Cloud DNS plugin (it blocks certbot updates)
+- [ ] DNS plugin updates: #6104 Dynadot, #5396 Hostinger, #5479 DNSPod, #5509 netcup, #5568 Simply.com, #4772 Beget, #4684, #5663
+
+### PRs: login / users / security
+- [ ] SSO / OIDC: #5513 (OAuth2/OIDC + RBAC), #5494 (OIDC base URL, auto-provisioning), #5797, #5868, #5968, #6056
+- [ ] #5267 Passkeys / WebAuthn
+- [ ] #5700 Disable 2FA with a recovery code; #5146 render the TOTP QR locally (don't send the secret to a third party); #4345 2FA enable bug
+- [ ] #6100 Stop logging the initial admin password; #5915 case-insensitive emails
+- [ ] #5282 Access lists on custom locations
+
+### PRs: UI (fits section 1)
+- [ ] #5526 Custom instance name / page title
+- [ ] #4975 Clone a proxy host
+- [ ] #5452 Group labels for proxy hosts; #5625 base-domain filter chips
+- [ ] #5715 Paste a full URL and auto-split scheme/host/port
+- [ ] #5565 Show item details in delete confirmations; #5629 table sorting fixes; #5566 null avatar guard
+- [ ] #5369 Dark code editor selection; #5681 locale picker scroll; #5956 Button refactor
+- [ ] #5648 Proxy host log summary + log viewer "since" filter
+
+### PRs: API / backend
+- [ ] #5570 `VERBOSE_ERRORS` env var; #6087 name the unknown key on API rejects
+- [ ] #4978 Query hosts by domain; #5461 compile AJV schemas once (perf); #4425 swagger fixes
+- [ ] #5742, #6065 Trim whitespace in domains / location paths
+- [ ] #6047 Queue state validation and boot migrations; #6086 cert log test without writable `/data`
+
+### PRs: translations (take as needed)
+#6109/#6110 Arabic, #6111 Japanese, #6042 Slovak, #6088 German name, #5907 Uzbek, #5898 Norwegian, #5885 Swedish, #5729 Dutch, #5682 Hungarian, #5633 Latvian, #5582 Persian, #5540 Estonian, #5358 Vietnamese, #5148 Irish, #5088 Chinese, #4976 Brazilian Portuguese
+
+### PRs to skip or only mine for ideas
+- Dependabot bumps (#6071, #6073, #6074, #6094, #6095, #6096): upstream merges these; we get them by syncing
+- Huge bundles from other people's forks (#5630, #6102, #5975, #5974, #6018–#6021, #5933, #5817, #5634, #5702): hundreds of files, not mergeable as-is
+- Pre-2024 PRs against the old `frontend/js` / `global/` layout (#323 to ~#4166): no longer apply cleanly
+- Branch-sync / "retry CI" / doc-only PRs with no real change
+
+## 10. Build and release (fork)
 
 - [x] GitHub Actions Docker image build, amd64 + arm64, pushed to GHCR (PR #1)
 - [ ] Make the GHCR package public
