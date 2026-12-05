@@ -167,69 +167,129 @@ Found by reading the templates (`backend/templates/`), the baked-in config (`doc
 
 From [NginxProxyManager/nginx-proxy-manager](https://github.com/NginxProxyManager/nginx-proxy-manager).
 **PRs:** all 217 open ones were read via git: commit message, changed files, and for the vague ones the new files and migrations they add. Titles/discussions weren't readable from here, so descriptions are from the code.
-**Issues:** 675 are open, but only the newest 25 could be read from here (GitHub blocks the other pages). Go through the rest by hand: https://github.com/NginxProxyManager/nginx-proxy-manager/issues?q=is%3Aopen+sort%3Areactions-%2B1-desc
+**Issues:** all 650 open issues read from the GitHub API export (titles, labels, reactions; bodies of the key ones). Grouped below by topic and sorted by votes.
 
 Tip: many PRs can be cherry-picked straight into the fork: `git fetch upstream pull/<n>/head:pr-<n>`.
 
-### Issues (newest 25)
-- [ ] #6059 Crash loop after update: `unknown "hsts_header" variable` in old Advanced configs. Fix in PR #6085
-- [ ] #6063 Image ships both `dev.conf` and `production.conf` listening on 81
-- [ ] #6045 Make upstream hostname resolution optional at startup for streams (same as section 8 "Streams with a hostname crash nginx")
-- [ ] #5883 Custom location with a host that doesn't exist fails silently (same as section 8 "Custom locations")
-- [ ] #5918 "nginx PID not found", hosts can't be updated until restart
-- [ ] #5897 Can't bind() on 443
-- [ ] #5895 Missing `/tmp/nginx` makes NPM fail. Fix in PR #5914
-- [ ] #5960 `could not build map_hash, increase map_hash_bucket_size`. Add `map_hash_bucket_size` to `nginx.conf`
-- [ ] #5893 `auth_request` timeouts (504) with Tinyauth after an update
-- [ ] #6048 "Internal Error" with no logs. See PR #5570 (`VERBOSE_ERRORS`)
-- [ ] #6064 Unclear validation error for custom location with trailing whitespace. Fix in PR #6065
-- [ ] #6027 Redirection host form strips the colon from `https://`
-- [ ] #5867 Browser autofill in the Access List auth tab silently adds Basic Auth
-- [ ] #5950 Custom 403 error page (fits the themed error pages in section 6)
-- [ ] #6037 Combine several access lists on one host
-- [ ] #6032 Custom ACME directory URL + External Account Binding (ZeroSSL, Google, etc.)
-- [ ] #6031 Update DNS challenge credentials via API without reissuing the cert (helps the Cloudflare token problem)
-- [ ] #6041 MiniCA (own internal CA) support
-- [ ] #5963 Base image CVEs (24 comments). Fix in the `docker-nginx-full` fork (see its PR #45)
-- [ ] #5606 (pinned) Certbot error `crypto.X509Extension`
-- [ ] DNS provider requests: #5942, #5912 (ip-projects), #5896 (DNSExit)
+### Issues: all 650 open ones read (2026-12-05)
+Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sorted by reactions; `r` = reactions. Items already planned in sections 1–8, 11, 12 are marked with the section.
 
-### More issues found by web search (older; some may be closed now, check before working on them)
-**Streams / ports (your "port forwarding is broken")**
-- [ ] #4290 "Streams on Docker are broken completely since 2.12.x"
-- [ ] #4522 Adding a stream gives "Internal Error"
-- [ ] #1449 Streams to an IPv6 forward host always show Offline
-- [ ] #3943 Bind problems on default ports / using other ports; #3842 custom port for a proxy host domain; #6103 SSL on custom ports
-- [ ] Hass.io add-on issue #582: stream ports don't work because the ports aren't published (document it in the UI)
+#### Security bugs (fix first; checked against our code)
+- [ ] **#4509 CVE-2025-50579 CORS reflects any Origin with credentials.** Still in our code: `backend/lib/express/cors.js` echoes `req.headers.origin` + `Allow-Credentials: true`. Fix: only allow the admin UI's own origin (or a configured list)
+- [ ] **#5545 Custom cert private key printed in logs.** Still in our code: `writeCustomCert()` in `internal/certificate.js` does `logger.info("Writing Custom Certificate:", certificate)` with `meta.certificate_key` inside. Log only the id
+- [ ] **#4600 Access-list passwords stored in plain text** in `access_list_auth` (only the htpasswd file is hashed). Store a bcrypt hash in the DB instead
+- [ ] **#5549 JWT kept in `localStorage`** (`frontend/src/modules/AuthStore.ts`) so any XSS can steal it. Move to an `HttpOnly; Secure; SameSite=Strict` cookie + CSRF token, shorter token life
+- [ ] #5207 Force-SSL redirect runs before the access list, leaking which hosts exist (PR #5208)
+- [ ] #4984 Basic auth allows plain-HTTP password submit when the IP is allowed; #5009 mixed-content warning on the auth page
+- [ ] #4336 Redact secrets in log files; #3816 encrypt DNS API keys (section 12)
+- [ ] #5595 Config injection via `forward_host`: our schema now restricts it; add a test to prove it
+- [x] #5478 CVE-2026-40519 RCE through DNS credentials in `setup.js`: already fixed in our code (credentials no longer go through a shell)
+- [x] #5749 Non-admins injecting raw nginx via Advanced config: already fixed (`internal/host.js` admin-only check). Keep it covered by tests
+- [ ] CVE / base image: #5963 (56r), #5722 (26r), #5636 HTTP/2 bomb, #5665, #5856, #6082, #4114, #3503, #2839, #5474 → all fixed by updating nginx in the `docker-nginx-full` fork (its PR #45)
+- [ ] #2640 "Admin interface is insecure" (5r), #4434 CI trust, #5857 "NPM contacting Azure" (it's the IP-ranges fetch; make it optional and documented)
 
-**SSL / Cloudflare (your expiring certs)**
-- [ ] #3979 Certs don't auto-renew; manual renew gives "Internal Error"; deleting and re-creating works
-- [ ] #1389 NPM doesn't renew automatically, but `certbot renew` inside the container works
-- [ ] #4635, #4616 Let's Encrypt via Cloudflare DNS fails
-- [ ] #5124 DNS-01 fails for CNAME-delegated subdomains (needs `--dns-cloudflare` CNAME follow / acme-dns support)
-- [ ] #6084 Change/apply a cert on many proxy hosts at once
-- [ ] #4523 Make the Let's Encrypt email optional
-- [ ] #4245 API cert upload changes `domain_names`
+#### Most-wanted features (by reactions)
+- [ ] #1110 **Proxy mail server** (171r): SMTP/IMAP proxying with STARTTLS. Needs nginx `mail` module (already built in base image: `--with-mail`) + new "Mail host" type
+- [ ] #168 **Backup from WebGUI** (158r) + #4373 (33r), #2757, #2109, #4477, #3881, #4752, #4587, #4648, #5810, #5650 → one-click backup/restore + export/import (section 12 "Recovery")
+- [ ] #707 **Dark mode** (136r) + #3538, #2859, #4314, #6079 → section 1 themes
+- [ ] #39 **Fail2Ban** (125r) + #1131 CrowdSec (34r), #4475 → section 11 auto-ban / CrowdSec, PR #6102, PR #2677
+- [ ] #159 **LDAP** (102r), #4485 AD/LDAP admin login (24r), #1624 OpenID/SAML admin login (44r), #5126 OIDC (35r), #5467, #3201 OAuth2, #3363 passkeys → admin login options (PRs #5513, #5494, #5267)
+- [ ] #1550 **HTTP/3 + QUIC** (97r), #2834, #5574 → PR #5817 / #5587; base image already has `http_v3_module`
+- [ ] #156 **Load balancing** (71r), #1963 (21r), #4821, #2917, #2840, #5676, #5322 ip_hash, #4584 → PR #5184
+- [ ] #768 **Client certificate (mTLS)** (59r), #69 (29r) → PR #5563; #4599, #186 generate `.p12`/PFX (PR #4658)
+- [ ] #116 **Rate limiting** (58r) → section 11, PR #5184
+- [ ] #46 **GeoIP** (52r, 130 comments), #5123 country blocking → section 11, PR #6102
+- [ ] #593 **Self-signed certificates** (46r), #4525 managed self-signed CA, #6041 MiniCA
+- [ ] #4682 **Anubis** anti-AI-scraper (41r), #4654 PoW/anti-bot (10r), #3611 bad bot blocker → section 11 bot challenge
+- [ ] #87 **Custom SSL from a local path/file** (40r), #1911 (21r), #2347 load existing LE certs, #3186 auto-reload on change, #3806, #5638, #5785
+- [ ] #437 **SSO in front of sites** (39r), #5241 OIDC access lists → section 2 password lock + forward-auth option
+- [ ] #568 FTP scheme (35r), #463 RTSP (18r), #344 SSH+HTTPS on one port (`ssl_preread`), #3796 sslh, #776, #164 sshttp, #4070 sockets, #1117/#1138/#3797 NTLM (Exchange)
+- [ ] #245 **"noindex" for search engines** (35r): per-host `X-Robots-Tag` toggle + robots.txt override
+- [ ] #1618 **Update an existing custom cert** (34r), #5767, #4499, #4769 replace in place
+- [ ] #1829 **SSL + host (SNI) routing for streams** (34r), #4119 SNI-based stream routing (19r) → `ssl_preread` streams
+- [ ] #409 **Folders / groups / tags / search** (30r), #3308, #5002, #4445 descriptions, #5214 custom names, #5452 PR → section 1 UI
+- [ ] #257 **Custom timeouts per host** (32r) → section 8 missing features
+- [ ] #1417, #3518, #301, #4820, #5193, #1054, #4700, #6032 **Custom ACME server / EAB** (30r+17r+…); #1909 ZeroSSL, #3034 Google Trust, #4474 Buypass
+- [ ] #847, #551, #5368 **ModSecurity / Coraza WAF** (30r) → section 11
+- [ ] #401 **Access log in the UI** (27r), #2957, #3687 live view, #2395 metrics → PR #5648, PR #5974
+- [ ] #1708 **Access lists with dynamic IPs / DDNS hostnames** (26r), #4787, #4351 rDNS, #4990 IPv6 prefix → PR #4386
+- [ ] #422 **SSL on default site** (23r), #4255, #622 444 on default → PR #5544
+- [ ] #1969 **Stream port ranges** (22r), #4720 → section 4
+- [ ] #1605 Disable admin login (19r) (only behind VPN/LAN; risky, make it opt-in)
+- [ ] #1114 **PROXY protocol** (19r) → PRs #4105, #5511, #4505
+- [ ] #812 gzip per host (16r) → PR #5816
+- [ ] #1807 **Don't crash nginx if a proxy_pass host isn't found** (14r), #3970, #3295, #5603, #6045 → section 8 (top fix)
+- [ ] #677 Configurable renewal interval (13r), #5483 short-lived certs → section 3
+- [ ] #4133, #4817 Angie (nginx fork) support (13r)
+- [ ] #1919 Host static content (12r) + #58 → "Static site" host type
+- [ ] #218 **Maintenance status page** (12r), #4646 default error pages, #1855 custom 404, #5950 custom 403, #4822, #4028 → themed error/maintenance pages (section 6)
+- [ ] #1089 DNS alias challenge (10r), #4690 manual DNS-01 (10r), #813, #5328/#5412 `dns-persist-01`, #4062 RFC2136, #3176 DuckDNS aliases
+- [ ] #4621 Certs for bare IP addresses (10r)
+- [ ] #921 Add subdomains to an existing cert, #3732 edit DNS challenge options, #4526/#5367/#6031 edit DNS credentials later, #5652 shared DNS provider profiles
+- [ ] #1587, #3960 **Duplicate/clone hosts**, #1263 bulk select, #4834/#5623/#5482/#6084/#5811 **apply a cert to many hosts at once**, #5360 mass-delete unused certs (PR #5443)
+- [ ] #841 Wake-on-LAN for streams, #3284 retry offline streams
+- [ ] #2388 `worker_processes`, #2166 `worker_connections`, #4444 `worker_rlimit_nofile`, #4453 `map_hash_max_size` settings
+- [ ] #5036 custom host icons, #5477/#5526 instance name, #5679 dashboard, #5138 system monitor, #4544/#4294 homepage of all hosts, #5705 show cert on hosts list, #5703 show custom-config badge
+- [ ] #4539, #3682, #5581 run admin under a sub-path; #4717 panel-only (no bundled nginx); #3651/#2330/#5112/#4387 HA / multiple replicas
+- [ ] #4558 Punycode for IDN domains, #5236 post-quantum certs, #3357 ECH, #5411 disable TLS 1.2, #3354/#2147/#5569 RSA vs ECDSA + key sizes (PR #6106)
+- [ ] #4420, #5444 bare-metal install; #3922, #5394 Podman; #5122 RISC-V; #3510 ARMv6; #3768 armv7 32K pages; #5752 AlmaLinux image; #4027 image too big
+- [ ] #5004, #3983 DDNS client built in; #4402 Tailscale certs; #4054 CAA record generation
+- [ ] #5175 directives after `proxy.conf` include, #4915 config templates/snippets, #4594 global snippets, #5761 reusable access rules, #3628 custom config for streams
+- [ ] #2895, #3460, #4705, #4595, #4982, #3669, #991 **access lists per custom location** (PR #5282); #4761, #5850, #6037 multiple access lists per host; #5125 access lists on streams (PR #5211)
+- [ ] #5277, #3846, #4971, #5708 notes on access-list entries (PR #5540); #3857 add many IPs at once
+- [ ] #5586 Trust `X-Forwarded-For` toggle; #5374 use real IP for IP ACLs; #1358, #3267, #4029, #3337 real IP (Cloudflare, IPv6, streams) → section 8 Cloudflare real IP
+- [ ] #4492 `proxy_ssl_verify off` checkbox (section 8)
+- [ ] #5541 stream descriptions (PR #6049), #4829 empty port field, #5604 bind to a host IP, #4122/#2969/#5094/#4369/#5832/#2516/#3842/#4004/#4796 custom ports per host (PR #4127)
 
-**Proxy / config**
-- [ ] #4594 Reusable global nginx snippets (throttling, security, CrowdSec) applied to chosen or all hosts. Fits section 11 "Protection levels"
-- [ ] #4364 Access lists stop working when the host has custom nginx config
-- [ ] #4572 502 when proxying to a container's DNS name
-- [ ] #4225 Custom location masking/hiding the URL doesn't work
-- [ ] #6082 nginx CVE (base image, see `docker-nginx-full` PR #45)
+#### Bugs: SSL / Let's Encrypt / Cloudflare (your expiring certs)
+- [ ] #2881 (33r, 72c) "Temp workaround for SSL certificate renewal bug": read the workaround; it shows the real renewal fault
+- [ ] #2011 SSL certificate error (32r, 148c), #3324 internal error on new cert (21r, 82c), #2713 (75c), #396 renew Internal Error (73c), #1816 "Renew now" internal error (40c), #3979 auto-renew Internal Error, #1856, #2267 all renewals fail
+- [ ] #2048 **"Another instance of Certbot is already running"** → renewals and the hourly timer clash; add a lock + queue
+- [ ] #4636, #4635, #3305, #3599, #4625 **Cloudflare DNS challenge fails**; #3824 Cloudflare pip package "missing" though installed; #2381 cloudflare plugin install fails → pre-install plugin in base image (base TODO section 5)
+- [ ] #5719, #5606 `OpenSSL.crypto.X509Extension` error; #2440, #2997 `zope` missing; #4655 josepy error; #4641 huge pypi DNS traffic since 2.12.4; #4408 plugin wheel build fails; #5258 pip index env var → pin certbot stack in base image
+- [ ] #3925, #3624 `expected /etc/letsencrypt/live/npm-N/cert.pem to be a symlink` (broken renewal conf); #3251 keeps renewing deleted certs; #4511 deleting + re-adding wildcard errors; #5202 API crash revoking expired cert
+- [ ] #3465, #4288, #4818 **Deleting a cert in use breaks all hosts** → block delete while in use
+- [ ] #184, #2950, #516 **SSL options (Force SSL, HTTP/2, HSTS) not saved on first create**
+- [ ] #1625 Internal error when Force SSL active; #4661 renewal fails with Force SSL + 443 blocked; #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
+- [ ] #4415, #5635, #3863 IPv6 issues with Let's Encrypt; #3954 network unreachable to ACME
+- [ ] #4711 propagation seconds not applied; #3968 stale DNS credentials; #4450 cached credentials; #5655 credentials blank when editing
+- [ ] #5704 Saving before cert list loads issues duplicate certs; #2054, #6089 `nice_name` too long; #4370, #5113, #4416 cert shown "Inactive" when used on redirection hosts; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
+- [ ] #4140, #4155, #4457, #3752 wrong cert / "unrecognized name"; #4352, #2875 host offline when cert assigned; #5021 dead host ignores SSL
+- [ ] DNS plugin breakages: #3432 Porkbun, #4914 Porkbun install, #3871 regru, #4343 INWX, #3644 ClouDNS, #3821 Oracle (PR #5706), #5516 EuroDNS, #5600 Hetzner, #5418 FreeDNS, #3447 websupport, #4200, #1706 netcup, #3544 GoDaddy, #4191 OVH, #2709 Infomaniak, #3098 ACME-DNS, #5786 reg.ru mTLS, #5139 base domain, #5140 deSEC
+- [ ] DNS provider requests: #3753 ipv64 (13r), #1106/#2178 All-inkl, #1154 Strato, #3318 AutoDNS, #4340 Squarespace, #4036 NameSilo, #4291 Dreamhost, #2153 Hurricane Electric, #4203 name.com, #961/#2352 FreeDNS, #1295 Servercow, #1795 hosting.de, #3278 cyon, #4649 Openprovider, #4506 simply.com, #5329 Technitium, #4749 Dynv6, #4568, #4543 BIND, #5580 regfish, #5755 Huawei, #5912, #5896, #5942
 
-**Features people asked for**
-- [ ] #4373 Import / export / backup of all config, and run the admin panel separately from the proxy nginx
-- [ ] #58 Serve static websites directly (folder mapped into the container)
-- [ ] #71 Presets for common services (Nextcloud, Jellyfin, Home Assistant...)
-- [ ] #3983 DDNS updater integration (DuckDNS etc.); upstream PR #4386 is related
-- [ ] #4544 Default page that lists links to all proxy hosts (homepage)
-- [ ] #4539 Run the admin UI under a sub-path
-- [ ] #3960 Clone button for proxy hosts (PR #4975)
-- [ ] #6079 Dark mode colours changed (UI/theme feedback, section 1)
-- [ ] #4405 Docker image too large; #4528 ARMv6 support (Pi 1/Zero)
-- [ ] #4833 Respect `HTTP_PROXY`/`HTTPS_PROXY` for outbound requests
-- [ ] CrowdSec support has been requested since 2021 (see section 11)
+#### Bugs: proxy hosts / custom locations / nginx config
+- [ ] #3512 (32r), #3536, #929, #3508, #5853, #5883 **Custom location takes the host offline / fails silently** → section 8 + PRs #6018–#6021
+- [ ] #5735, #5690, #5532, #4767, #4472, #5115 **Config file deleted/not written but UI says Online** → show the real `nginx -t` result (PR #5916) and regenerate button (PR #6021)
+- [ ] #6059, #3731, #3474, #4471 `hsts_header` / `map not allowed here` errors (PR #6085, #4262)
+- [ ] #5960, #4453 map hash bucket size
+- [ ] #4011, #1003, #3980, #2675, #4799 `proxy_set_header Host` overrides don't work (PRs #5881, #5551)
+- [ ] #1225, #5344, #4421, #5335 `host.docker.internal` / hosts file not resolved; #2197 Podman names; #1021, #5653, #4695 502 after containers restart (IP changed) → runtime DNS (PR #5487)
+- [ ] #4423, #5191, #4592, #4316 **Cache Assets** caches cookies/error pages/takes site offline (PR #6090, #5815)
+- [ ] #914 413 Request Entity Too Large → per-host body size (PR #4217)
+- [ ] #2173, #2608, #311, #4688, #3961 random 502/504
+- [ ] #5503, #4680, #4681, #5491, #5699 WebSocket failures (HTTP/2, large headers, custom ports, lost after restart)
+- [ ] #4364, #4104, #3391, #383 (71c), #4178, #1671 (IPv6), #6081 (RFC1918 behind NAT), #5867 autofill, #4573 deleting list in use → **access list bugs**
+- [ ] #4080 (24r) redirection hosts can't be set up, #6027 strips `https:`, #3204 wildcard redirects, #5266, #3352 308 for POST
+- [ ] #4083 regex scheme broken, #3678 `location /` in advanced lands on default page, #4258 too many redirects, #4231, #4102, #4225 sub-path problems, #3976 custom location port ignored
+- [ ] #3439 underscores in headers, #2690 CORS, #2434 wrong MIME types, #4567 PATCH blocked, #1962/#5178 slow large transfers (buffering), #4182 memory leak, #4626 high CPU
+- [ ] #5486 `proxy_buffer_size` in custom config deletes it; #4759 `_location.conf` fix; #4716
+
+#### Bugs: streams (your "port forwarding broken")
+- [ ] #3295 **Web UI fails to start when a stream host is unavailable**, #3970 unreachable upstream prevents start, #6045 → resolver in `stream {}` (section 8 top fix)
+- [ ] #2124, #4687 (Proxmox LXC), #4556 Streams UI error 500, #4704 stream with SSL "must NOT have additional properties", #5599 visual issue, #3337 real IP on streams, #1449 IPv6
+
+#### Bugs: startup / upgrade / database / install
+- [ ] #2750 (61r, 87c) **`bind() to 0.0.0.0:80 failed (13: Permission denied)`**, #5897, #5852, #1775, #3174, #6063 port 81 duplicate
+- [ ] #4610 (33r) 2.12.4 broke startup, #5719, #5319, #5548, #4957, #4947, #5106, #5144, #5410, #3237 bad gateway on 81 after update, #5658, #4845, #4657, #4478, #3328, #5085, #5607 "API not healthy", #5517, #5323 first-run setup lock, #4983 capital letters in email (PR #5915)
+- [ ] #2889, #2773 s6-rc errors, #4623 resolvers.conf missing, #5895 `/tmp/nginx` missing (PR #5914), #5918 PID not found, #5632 segfault, #4613/#4782 Proxmox LXC hangs, #4129 TrueNAS, #3252 PUID warnings, #5379 arm/v8 manifest
+- [ ] #3070 **update wiped the database**, #3610 crash resets to empty, #4942 migrations corrupt, #4811, #4877, #4134, #4991 Postgres SSL, #4548 Postgres hashing, #4677 standard DB env vars (PR #4678), #4627
+- [ ] #4064 IP-ranges fetch blocked (GFW) hangs startup; make it optional/timeout
+- [ ] #3136, #2014, #4448, #4174 dashboard host counts wrong; #5609, #3158 sorting (PR #5629); #5406 mobile menu; #5620 frontend 200 for unknown paths; #5297 white screen; #4447 timezone; #5104, #5492 delete dialogs (PR #5565)
+- [ ] #5451 2FA recovery code (PR #5700), #5198 TOTP API login, #4852 JWT for web auth, #4781 login loop, #4788, #230/#4331/#4949 password reset docs
+
+#### Questions / support (no code change; maybe docs/FAQ)
+#898, #341 API docs (PR #3726 Postman / swagger), #582, #2037, #3431, #1191, #3771, #4585, #4948, #5465, #5505, #3850, #4541, #4708, #4756, #4814, #4936, #5286, #5376, #5674, #5657, #5097, #5894, #6006, #4570 NPMplus, #4038, #5683/#5940 spam
 
 ### PRs: nginx config / templates (most useful for us)
 - [ ] #6092 Take broken hosts offline in `bulkGenerateConfigs` (same as section 8 "One broken config blocks every save")
