@@ -166,7 +166,7 @@ Found by reading the templates (`backend/templates/`), the baked-in config (`doc
 ## 9. Upstream open issues and PRs (checked 2026-12-05)
 
 From [NginxProxyManager/nginx-proxy-manager](https://github.com/NginxProxyManager/nginx-proxy-manager).
-**PRs:** all 217 open ones were read (via git; descriptions below come from each PR's latest commit, so wording may differ from the PR title).
+**PRs:** all 217 open ones were read via git: commit message, changed files, and for the vague ones the new files and migrations they add. Titles/discussions weren't readable from here, so descriptions are from the code.
 **Issues:** 675 are open, but only the newest 25 could be read from here (GitHub blocks the other pages). Go through the rest by hand: https://github.com/NginxProxyManager/nginx-proxy-manager/issues?q=is%3Aopen+sort%3Areactions-%2B1-desc
 
 Tip: many PRs can be cherry-picked straight into the fork: `git fetch upstream pull/<n>/head:pr-<n>`.
@@ -258,13 +258,36 @@ Tip: many PRs can be cherry-picked straight into the fork: `git fetch upstream p
 - [ ] #6047 Queue state validation and boot migrations; #6086 cert log test without writable `/data`
 
 ### PRs: translations (take as needed)
-#6109/#6110 Arabic, #6111 Japanese, #6042 Slovak, #6088 German name, #5907 Uzbek, #5898 Norwegian, #5885 Swedish, #5729 Dutch, #5682 Hungarian, #5633 Latvian, #5582 Persian, #5540 Estonian, #5358 Vietnamese, #5148 Irish, #5088 Chinese, #4976 Brazilian Portuguese
+#6109/#6110 Arabic, #6111 Japanese, #6042 Slovak, #6088 German name, #5907 Uzbek, #5898 Norwegian, #5885 Swedish, #5729 Dutch, #5682 Hungarian, #5633 Latvian, #5582 Persian, #5358 Vietnamese, #5148 Irish, #5088 Chinese, #4976 Brazilian Portuguese
 
-### PRs to skip or only mine for ideas
-- Dependabot bumps (#6071, #6073, #6074, #6094, #6095, #6096): upstream merges these; we get them by syncing
-- Huge bundles from other people's forks (#5630, #6102, #5975, #5974, #6018–#6021, #5933, #5817, #5634, #5702): hundreds of files, not mergeable as-is
-- Pre-2024 PRs against the old `frontend/js` / `global/` layout (#323 to ~#4166): no longer apply cleanly
-- Branch-sync / "retry CI" / doc-only PRs with no real change
+### Big feature PRs hidden behind vague commit messages (found by reading their code)
+These are the most valuable ones for the fork. Several overlap with sections 4, 6, 8, 11 and 12.
+- [ ] **#6102 "NPM Plus"** (184 files): live traffic dashboard, uptime monitors for every host, **IP ban list + fail2ban-style auto-ban** for exploit probes and error floods, whitelist that never bans LAN, **GeoIP country block/allow**, notification channels (email + others), access-list rule comments. Covers most of section 11's banning/monitoring. Best candidate to pull in whole or in parts
+- [ ] **#5184** Rate limiting (`limit_req`) + rate-limit options + **load balancing** (`least_conn`, upstreams), with UI fields (commit says "Portuguese locale", but it's this)
+- [ ] **#5974** Traffic statistics: log parser, GeoIP lookup, local or InfluxDB storage, traffic panel in the UI
+- [ ] **#6018, #6019, #6020, #6021** (same author, stacked): nginx error "blame" (which host broke `nginx -t`), host status column, startup config validation, **upstream DNS discovery and health checks**, custom location modes, and a **"regenerate all configs"** button. Directly fixes section 8's "one broken config blocks every save" and the stream/custom-location DNS problems
+- [ ] **#5487** `dynamic_upstream_resolve` option: resolve upstream hostnames at runtime with `resolver` (the stream/custom-location crash fix)
+- [ ] **#5211** Access lists on **streams** (`_access_stream.conf`)
+- [ ] **#5563** **mTLS**: client CA certificates on access lists, "drop unauthorized" on proxy hosts; **#4658** script to make `.p12` client certs
+- [ ] **#5817** **HTTP/3 / QUIC** per proxy host (`http3_listener.conf`, alt-svc headers); also **#5587**
+- [ ] **#4505, #1882** `proxy_protocol` for proxy hosts + load-balancer IP (also #4105, #5511)
+- [ ] **#4217** Per-host `client_max_body_size`
+- [ ] **#4218** SSL key type choice (RSA/ECDSA), custom `ssl_ciphers`/`ssl_dhparam`/`ssl_ecdh_curve`, and **default server** flag per host
+- [ ] **#5975** **API tokens** (personal access tokens with scopes, expiry, revoke, audit, step-up auth) + directive-injection protections
+- [ ] **#2677** **CrowdSec bouncer** as an s6 service inside the NPM container (section 11)
+- [ ] **#5702** DNS provider management: NPM creates the DNS records for your hosts (Selectel only so far; could add Cloudflare)
+- [ ] **#4386** DDNS resolver: access lists that allow a dynamic-DNS hostname (home IP that changes)
+- [ ] **#4127** Custom HTTP/HTTPS listen ports; **#5933** detect which ports are really published
+- [ ] **#5634** Tencent EdgeOne CDN IP ranges for real-IP (same idea as the Cloudflare fix)
+- [ ] **#5540** Notes/comments on access list IP rules
+- [ ] **#4967** External DNS-change monitor (Python side container); probably skip, #6020 does it in-app
+
+### PRs to skip
+- Dependabot bumps (#6071, #6073, #6074, #6094, #6095, #6096): we get these by syncing upstream
+- **#5968**: rewrites the backend in **Go** (SSO with SAML/OIDC, sessions). Not mergeable into the Node backend; only use it as a design reference for SSO
+- **#5630** (340 files) and **#5707**, **#5887**: large mixed bundles; check for single useful commits only
+- Pre-2024 PRs against the old `frontend/js` / `global/` layout (#323 to ~#4166, e.g. #1353, #2104, #2220, #3494 spam, #2621 Snyk bump): no longer apply
+- Branch-sync / "retry CI" PRs with tiny or no changes (#3121, #3945, #4974, #5147, #5149, #5182, #5302, #5637, #5639)
 
 ## 10. Build and release (fork)
 
