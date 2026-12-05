@@ -4,7 +4,12 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import _ from "lodash";
 import errs from "../lib/error.js";
-import { assertAccessListRenderable, assertHostRenderable, isTokenSafe, unsafeValueError } from "../lib/nginx-values.js";
+import {
+	assertAccessListRenderable,
+	assertHostRenderable,
+	isTokenSafe,
+	unsafeValueError,
+} from "../lib/nginx-values.js";
 import utils from "../lib/utils.js";
 import { debug, nginx as logger } from "../logger.js";
 import accessListModel from "../models/access_list.js";
@@ -31,10 +36,10 @@ const internalNginx = {
 	configure: (model, host_type, host) => {
 		let combined_meta = {};
 
+		// Set aside any *other* host's broken config first, so one bad file can't block every save.
 		return internalNginx
-			.test()
+			.quarantineBrokenConfigs(internalNginx.getConfigName(host_type, host.id))
 			.then(() => {
-				// Nginx is OK
 				// We're deleting this config regardless.
 				// Don't throw errors, as the file may not exist at all
 				// Delete the .err file too
@@ -136,11 +141,45 @@ const internalNginx = {
 	/**
 	 * @returns {Promise}
 	 */
+	/**
+	 * Runs `nginx -t`. While it fails because of a generated host config (proxy/redirection/404/stream)
+	 * other than `keepFile`, that file is renamed to `.err` so the rest of nginx keeps working.
+	 * Never throws: if nginx is still broken afterwards, the normal test/reload reports it.
+	 *
+	 * @param   {String} [keepFile]  config path that must not be moved (the host being saved)
+	 * @returns {Promise}
+	 */
+	quarantineBrokenConfigs: async (keepFile) => {
+		const re = /in (\/data\/nginx\/(?:proxy_host|redirection_host|dead_host|stream)\/\d+\.conf):\d+/;
+		for (let i = 0; i < 20; i++) {
+			try {
+				await internalNginx.test();
+				return;
+			} catch (err) {
+				const m = re.exec(err?.message || "");
+				if (!m || m[1] === keepFile || !fs.existsSync(m[1])) {
+					logger.warn("Nginx config test failed and no other host config could be set aside");
+					return;
+				}
+				logger.error(`Broken config ${m[1]} set aside as ${m[1]}.err so other hosts keep working`);
+				try {
+					fs.renameSync(m[1], `${m[1]}.err`);
+				} catch (e) {
+					logger.error(e.message);
+					return;
+				}
+			}
+		}
+	},
+
 	reload: () => {
-		return internalNginx.test().then(() => {
-			logger.info("Reloading Nginx");
-			return utils.execFile("/usr/sbin/nginx", ["-s", "reload"]);
-		});
+		return internalNginx
+			.quarantineBrokenConfigs()
+			.then(() => internalNginx.test())
+			.then(() => {
+				logger.info("Reloading Nginx");
+				return utils.execFile("/usr/sbin/nginx", ["-s", "reload"]);
+			});
 	},
 
 	/**
