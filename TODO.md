@@ -10,7 +10,7 @@ Most important items from every section below, ranked by impact (security → th
 3. [x] Access-list passwords stored in plain text in DB (#4600) → store bcrypt hash
 4. [x] JWT in `localStorage` (#5549) → HttpOnly SameSite=Strict cookie, UI requests marked with `X-NPM-Client` (CSRF check), `DELETE /api/tokens` logs out
 5. [ ] Update nginx/OpenResty in base image for the open CVEs (#5963, #5722, #5636): `docker-nginx-full` PR #45
-6. [ ] Don't publish port 81 publicly; ~~admin IP allowlist~~ done (`NPM_ADMIN_ALLOWED_IPS`); still to do: force 2FA option, docs for binding 81 to LAN/VPN (section 12)
+6. [x] Admin UI lock-down: `NPM_ADMIN_ALLOWED_IPS` allowlist, `NPM_REQUIRE_2FA=admins|all`, docs for binding port 81 to localhost/LAN (docs → Advanced Config → Securing the Admin UI)
 
 ### P2: One broken thing takes everything down
 7. [x] One broken config blocks every save/renewal/reload → disable only the broken file (section 8, upstream PRs #6092, #6018–#6021)
