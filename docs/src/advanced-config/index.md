@@ -385,3 +385,20 @@ Scanners probing for `/wp-login.php`, `/.env` and the like, brute-force attempts
 ```
 
 Visitors to those domains first get a short "Checking your browser…" page that solves a small proof-of-work in JavaScript, then a cookie that lets them through for a day. Bots and scrapers that don't run JavaScript never reach the site (similar to Anubis or Cloudflare's challenge). API clients, apps and RSS readers can't pass it either, so only list domains that people visit in a browser. Let's Encrypt challenges and `NPM_TRUSTED_IPS` skip it.
+
+## Backup and restore
+
+Admins can download a full backup from **Settings → Backup** (or `GET /api/backup`). It's a `.tar.gz` with:
+
+- `data/`: hosts, streams, access lists, custom configs and custom certificates
+- `etc/letsencrypt/`: Let's Encrypt certificates and renewal settings
+- `npm-backup/database.sqlite`: a consistent copy of the SQLite database, or `npm-backup/database.json` (every table) with MySQL/MariaDB/Postgres
+
+Logs are left out. The file contains your private keys, so store it safely.
+
+To restore:
+
+1. Stop the container.
+2. Extract `data/` into your `/data` volume and `etc/letsencrypt/` into your `/etc/letsencrypt` volume.
+3. With SQLite, copy `npm-backup/database.sqlite` to `/data/database.sqlite`. With MySQL/MariaDB/Postgres, restore your database from your own database backup (the JSON copy is there for reference and recovery).
+4. Start the container. Host configs are rebuilt from the database.

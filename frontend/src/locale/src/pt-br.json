@@ -734,6 +734,18 @@
 	"settings": {
 		"defaultMessage": "Configurações"
 	},
+	"settings.backup": {
+		"defaultMessage": "Backup"
+	},
+	"settings.backup.description": {
+		"defaultMessage": "Baixe tudo o que é necessário para reconstruir este servidor: hosts, streams, listas de acesso, configurações personalizadas, todos os certificados SSL e uma cópia do banco de dados. Os logs ficam de fora. Guarde o arquivo em um lugar seguro: ele contém suas chaves privadas."
+	},
+	"settings.backup.download": {
+		"defaultMessage": "Baixar backup"
+	},
+	"settings.backup.restore-help": {
+		"defaultMessage": "Para restaurar: pare o contêiner, extraia data/ para o volume /data e etc/letsencrypt/ para /etc/letsencrypt (com SQLite, copie também npm-backup/database.sqlite para /data/database.sqlite) e inicie-o novamente."
+	},
 	"settings.default-site": {
 		"defaultMessage": "Site Padrão"
 	},

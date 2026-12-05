@@ -734,6 +734,18 @@
 	"settings": {
 		"defaultMessage": "Seaded"
 	},
+	"settings.backup": {
+		"defaultMessage": "Varukoopia"
+	},
+	"settings.backup.description": {
+		"defaultMessage": "Laadi alla kõik, mida on vaja selle serveri taastamiseks: hostid, vood, ligipääsuloendid, kohandatud seadistused, kõik SSL-sertifikaadid ja andmebaasi koopia. Logisid ei lisata. Hoia faili turvalises kohas: see sisaldab sinu privaatvõtmeid."
+	},
+	"settings.backup.download": {
+		"defaultMessage": "Laadi varukoopia alla"
+	},
+	"settings.backup.restore-help": {
+		"defaultMessage": "Taastamiseks: peata konteiner, paki data/ lahti /data köitesse ja etc/letsencrypt/ kausta /etc/letsencrypt (SQLite puhul kopeeri ka npm-backup/database.sqlite faili /data/database.sqlite), seejärel käivita see uuesti."
+	},
 	"settings.default-site": {
 		"defaultMessage": "Vaikesait"
 	},

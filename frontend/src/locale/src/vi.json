@@ -734,6 +734,18 @@
 	"settings": {
 		"defaultMessage": "Cài đặt"
 	},
+	"settings.backup": {
+		"defaultMessage": "Sao lưu"
+	},
+	"settings.backup.description": {
+		"defaultMessage": "Tải về mọi thứ cần để dựng lại máy chủ này: host, stream, danh sách truy cập, cấu hình tùy chỉnh, toàn bộ chứng chỉ SSL và bản sao cơ sở dữ liệu. Không bao gồm log. Hãy cất file ở nơi an toàn: nó chứa khóa riêng của bạn."
+	},
+	"settings.backup.download": {
+		"defaultMessage": "Tải bản sao lưu"
+	},
+	"settings.backup.restore-help": {
+		"defaultMessage": "Để khôi phục: dừng container, giải nén data/ vào volume /data và etc/letsencrypt/ vào /etc/letsencrypt (với SQLite, chép thêm npm-backup/database.sqlite thành /data/database.sqlite), rồi khởi động lại."
+	},
 	"settings.default-site": {
 		"defaultMessage": "Trang web mặc định"
 	},

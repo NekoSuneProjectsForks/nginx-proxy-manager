@@ -1,0 +1,24 @@
+{
+	"operationId": "downloadBackup",
+	"summary": "Download a backup",
+	"description": "Admins only. A .tar.gz with data/ (hosts, custom configs and certificates, access lists), etc/letsencrypt/ and a consistent copy of the database (npm-backup/database.sqlite for SQLite, npm-backup/database.json for MySQL/MariaDB/Postgres). Logs are left out.",
+	"tags": ["settings"],
+	"security": [
+		{
+			"bearerAuth": []
+		}
+	],
+	"responses": {
+		"200": {
+			"description": "The backup archive",
+			"content": {
+				"application/gzip": {
+					"schema": {
+						"type": "string",
+						"format": "binary"
+					}
+				}
+			}
+		}
+	}
+}

@@ -299,6 +299,11 @@
 				"$ref": "./paths/settings/settingID/put.json"
 			}
 		},
+		"/backup": {
+			"get": {
+				"$ref": "./paths/backup/get.json"
+			}
+		},
 		"/tokens": {
 			"get": {
 				"$ref": "./paths/tokens/get.json"

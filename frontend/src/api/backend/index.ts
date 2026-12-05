@@ -43,6 +43,7 @@ export * from "./getUsers";
 export * from "./helpers";
 export * from "./loginAsUser";
 export * from "./models";
+export * from "./downloadBackup";
 export * from "./logout";
 export * from "./refreshToken";
 export * from "./renewCertificate";
