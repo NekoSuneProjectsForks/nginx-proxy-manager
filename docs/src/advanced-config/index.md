@@ -313,3 +313,25 @@ The API only accepts browser requests from the admin UI's own address. If you lo
 ```
 
 The admin UI keeps its login in an HttpOnly cookie, so scripts on the page can't read it. Scripts and tools that call the API with `Authorization: Bearer <token>` work as before.
+
+## Real visitor IP behind Cloudflare
+
+Behind Cloudflare's proxy (orange cloud), every request comes from a Cloudflare IP, so logs, access lists and rate limits see Cloudflare instead of the visitor. Tell nginx to read Cloudflare's header:
+
+```yml
+    environment:
+      NPM_REAL_IP_HEADER: 'CF-Connecting-IP'
+```
+
+The header is only trusted on requests from private ranges and the Cloudflare/CloudFront ranges NPM already downloads (so leave the IP ranges fetch enabled). The default is `X-Real-IP`.
+
+## Certificate renewal alerts
+
+Failed automatic renewals back off (1h, 2h, 4h … up to 24h between tries) so they don't hit Let's Encrypt's rate limits. To be told when a renewal fails, set a Discord or Slack incoming-webhook URL:
+
+```yml
+    environment:
+      NPM_ALERT_WEBHOOK_URL: 'https://discord.com/api/webhooks/...'
+```
+
+You get a message on the first failure, then at most daily (every run once a certificate has under 7 days left), and again when it renews.
