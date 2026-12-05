@@ -194,6 +194,43 @@ Tip: many PRs can be cherry-picked straight into the fork: `git fetch upstream p
 - [ ] #5606 (pinned) Certbot error `crypto.X509Extension`
 - [ ] DNS provider requests: #5942, #5912 (ip-projects), #5896 (DNSExit)
 
+### More issues found by web search (older; some may be closed now, check before working on them)
+**Streams / ports (your "port forwarding is broken")**
+- [ ] #4290 "Streams on Docker are broken completely since 2.12.x"
+- [ ] #4522 Adding a stream gives "Internal Error"
+- [ ] #1449 Streams to an IPv6 forward host always show Offline
+- [ ] #3943 Bind problems on default ports / using other ports; #3842 custom port for a proxy host domain; #6103 SSL on custom ports
+- [ ] Hass.io add-on issue #582: stream ports don't work because the ports aren't published (document it in the UI)
+
+**SSL / Cloudflare (your expiring certs)**
+- [ ] #3979 Certs don't auto-renew; manual renew gives "Internal Error"; deleting and re-creating works
+- [ ] #1389 NPM doesn't renew automatically, but `certbot renew` inside the container works
+- [ ] #4635, #4616 Let's Encrypt via Cloudflare DNS fails
+- [ ] #5124 DNS-01 fails for CNAME-delegated subdomains (needs `--dns-cloudflare` CNAME follow / acme-dns support)
+- [ ] #6084 Change/apply a cert on many proxy hosts at once
+- [ ] #4523 Make the Let's Encrypt email optional
+- [ ] #4245 API cert upload changes `domain_names`
+
+**Proxy / config**
+- [ ] #4594 Reusable global nginx snippets (throttling, security, CrowdSec) applied to chosen or all hosts. Fits section 11 "Protection levels"
+- [ ] #4364 Access lists stop working when the host has custom nginx config
+- [ ] #4572 502 when proxying to a container's DNS name
+- [ ] #4225 Custom location masking/hiding the URL doesn't work
+- [ ] #6082 nginx CVE (base image, see `docker-nginx-full` PR #45)
+
+**Features people asked for**
+- [ ] #4373 Import / export / backup of all config, and run the admin panel separately from the proxy nginx
+- [ ] #58 Serve static websites directly (folder mapped into the container)
+- [ ] #71 Presets for common services (Nextcloud, Jellyfin, Home Assistant...)
+- [ ] #3983 DDNS updater integration (DuckDNS etc.); upstream PR #4386 is related
+- [ ] #4544 Default page that lists links to all proxy hosts (homepage)
+- [ ] #4539 Run the admin UI under a sub-path
+- [ ] #3960 Clone button for proxy hosts (PR #4975)
+- [ ] #6079 Dark mode colours changed (UI/theme feedback, section 1)
+- [ ] #4405 Docker image too large; #4528 ARMv6 support (Pi 1/Zero)
+- [ ] #4833 Respect `HTTP_PROXY`/`HTTPS_PROXY` for outbound requests
+- [ ] CrowdSec support has been requested since 2021 (see section 11)
+
 ### PRs: nginx config / templates (most useful for us)
 - [ ] #6092 Take broken hosts offline in `bulkGenerateConfigs` (same as section 8 "One broken config blocks every save")
 - [ ] #5916 Show nginx config errors for proxy hosts in the UI
