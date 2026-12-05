@@ -336,6 +336,70 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 - [ ] Docker-nginx-full PR #3 (ModSecurity) and #8 (CrowdSec bouncer), issues #17, #26
 - [ ] NPM PR #6090 (don't cache responses that set cookies) and the block-exploits notes in section 8
 
+## 12. Hardening against backdoors, malware and takeover
+
+Section 11 handles floods and exploit requests. This section is about stopping someone getting *in*: taking over NPM, planting a backdoor in your nginx config, or using your sites to spread malware. NPM can block bad traffic, but it can't clean malware off the apps behind it; those still need their own updates and scans.
+
+### Lock down the NPM admin panel (biggest risk: whoever owns NPM owns every site)
+- [ ] Don't publish port 81 to the internet. Bind it to LAN/VPN only (`127.0.0.1:81:81` or Tailscale/WireGuard) and document it in the compose example
+- [ ] Admin IP allowlist setting (only these IPs can reach the admin UI/API)
+- [ ] Force 2FA for admins; passkeys (upstream PR #5267)
+- [ ] Login rate limit + lockout, and alert on failed logins (Discord)
+- [ ] Session timeout and "log out all sessions"
+- [ ] Optional: put the admin UI behind its own password-lock page or SSO (section 2, upstream SSO PRs)
+- [ ] Stop logging the initial admin password (upstream PR #6100)
+- [ ] Audit log alerts: notify when a user, access list, cert or Advanced config changes
+
+### Stop config backdoors
+- [ ] Only admins can edit Advanced config (raw nginx). Non-admin users must never inject directives (upstream `AGENTS.md` rule; recheck `backend/internal/` and `backend/lib/access`)
+- [ ] Block dangerous directives in Advanced config even for admins unless "I know what I'm doing" is ticked: `load_module`, `lua_*`/`*_by_lua*`, `include` outside `/data/nginx/custom`, `alias`/`root` to system paths, `proxy_pass` to `unix:` sockets
+- [ ] File integrity check: hash every file NPM writes in `/data/nginx/` and `/data/nginx/custom/`; warn in the UI if something changed them outside NPM
+- [ ] Show a diff of the generated config when a host is saved, and keep config history so you can roll back
+- [ ] Validate every user value that reaches a template (upstream already does this; add tests for new fields from this fork)
+
+### Protect secrets
+- [ ] Encrypt DNS provider credentials (Cloudflare tokens etc.) at rest in the database, key from an env var/Docker secret
+- [ ] Hide credentials in API responses and the UI after saving (upstream PR #5630 touches this)
+- [ ] Docs: use Cloudflare tokens scoped to `Zone:DNS:Edit` for one zone, never the Global API Key
+- [ ] `chmod 600` on `/data/letsencrypt`, `/data/custom_ssl`, `/etc/letsencrypt` private keys; check on startup
+- [ ] Support Docker secrets (`*_FILE` env vars) for DB passwords and JWT keys
+
+### Container hardening (docs + compose example)
+- [ ] Never mount the Docker socket into NPM
+- [ ] `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]` + `cap_add: [NET_BIND_SERVICE, CHOWN, SETUID, SETGID, DAC_OVERRIDE]` (test which are really needed)
+- [ ] Read-only root filesystem with `tmpfs` for `/tmp`, `/run`, `/var/lib/nginx` (test with s6)
+- [ ] Separate Docker network for NPM and the apps; don't use `network_mode: host`
+- [ ] Resource limits (CPU/memory/pids) so a flood or bug can't take down the whole server
+
+### Block attacks that use NPM as a path in
+- [ ] SSRF guard: warn or block forward hosts like `169.254.169.254` (cloud metadata), `127.0.0.1:81` (NPM's own admin) and the Docker host gateway, unless allowed
+- [ ] Host header protection: catch-all default server returns 444 for unknown hosts (already on 443; make sure for 80 too)
+- [ ] Request smuggling: reject requests with both `Content-Length` and `Transfer-Encoding`, keep nginx up to date (base image PR #45)
+- [ ] Open redirect: validate redirection host targets; no user-controlled `$arg_*` in `return` targets
+- [ ] Upload protection: optional ClamAV scan of uploads via ModSecurity (`@inspectFile`) on chosen hosts
+- [ ] Block execution-style requests to upload folders (e.g. `.php` under `/uploads/`, `/wp-content/uploads/`) as a per-host preset. Stops webshells planted in upload folders from running
+- [ ] Honeypot paths (`/wp-admin` on non-WordPress, `/.env`, `/admin.php`): any hit = instant ban (ties into section 11 ban list)
+- [ ] Block outbound: optional `proxy_pass` allowlist so a compromised config can't send traffic to random internet hosts
+
+### TLS hardening
+- [ ] TLS 1.2+ only (already), drop the unused DHE ciphers (section 8), add OCSP stapling
+- [ ] Option for TLS 1.3 only per host
+- [ ] Warn in the UI when a host has no cert, an expired cert, or "Force SSL" off
+- [ ] CAA record check: warn if the domain has no CAA record limiting who can issue certs
+
+### Supply chain (our own builds)
+- [ ] Trivy (or Grype) scan of the built image in GitHub Actions; fail on critical CVEs, upload results to the Security tab
+- [ ] CodeQL / Semgrep on backend and frontend code
+- [ ] Sign images with cosign and publish an SBOM (`docker/build-push-action` supports `sbom: true`, `provenance: true`)
+- [ ] Pin GitHub Actions to commit SHAs, not tags
+- [ ] Dependabot for the fork too (npm + GitHub Actions + Docker base image)
+- [ ] Verify the base image digest; build from our own `docker-nginx-full` fork
+
+### Recovery
+- [ ] Scheduled backups of `/data` and `/etc/letsencrypt` (encrypted), with restore tested
+- [ ] One-click "rebuild all configs from database" to wipe any tampered config files (upstream PR #6021 area)
+- [ ] Incident checklist in docs: rotate admin passwords, JWT key, DNS tokens; revoke and reissue certs
+
 ---
 
 ### Rules to keep in mind
