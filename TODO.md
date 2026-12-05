@@ -5,22 +5,22 @@
 Most important items from every section below, ranked by impact (security → things that break sites → your SSL/streams problems → most-wanted features).
 
 ### P1: Security holes still in our code
-1. [ ] CORS reflects any origin with credentials (CVE-2025-50579): `backend/lib/express/cors.js` → only allow the admin UI origin
-2. [ ] Custom cert private key logged (#5545): `writeCustomCert()` in `internal/certificate.js` → log only the id
-3. [ ] Access-list passwords stored in plain text in DB (#4600) → store bcrypt hash
+1. [x] CORS reflects any origin with credentials (CVE-2025-50579): `backend/lib/express/cors.js` → only allow the admin UI origin
+2. [x] Custom cert private key logged (#5545): `writeCustomCert()` in `internal/certificate.js` → log only the id
+3. [x] Access-list passwords stored in plain text in DB (#4600) → store bcrypt hash
 4. [ ] JWT in `localStorage` (#5549) → HttpOnly cookie + CSRF token
 5. [ ] Update nginx/OpenResty in base image for the open CVEs (#5963, #5722, #5636): `docker-nginx-full` PR #45
 6. [ ] Don't publish port 81 publicly; admin IP allowlist; force 2FA (section 12)
 
 ### P2: One broken thing takes everything down
-7. [ ] One broken config blocks every save/renewal/reload → disable only the broken file (section 8, upstream PRs #6092, #6018–#6021)
-8. [ ] Streams + custom locations crash nginx when the target host is down → `resolver` in `stream {}` + variables in `proxy_pass` (section 8, PRs #5487, #2714; issues #3295, #3970, #6045, #1807)
+7. [x] One broken config blocks every save/renewal/reload → disable only the broken file (section 8, upstream PRs #6092, #6018–#6021)
+8. [x] Streams + custom locations crash nginx when the target host is down (done for streams and custom locations without a forward path; ones with a forward path still resolve at load) → `resolver` in `stream {}` + variables in `proxy_pass` (section 8, PRs #5487, #2714; issues #3295, #3970, #6045, #1807)
 9. [ ] Config silently deleted but UI says "Online" (#5735, #5690, #5532) → show real `nginx -t` result (PR #5916) + "regenerate all configs" (PR #6021)
-10. [ ] Deleting a cert in use breaks all its hosts (#3465, #4288) → block delete while in use
+10. [x] Deleting a cert in use breaks all its hosts (#3465, #4288) → already blocked in our code
 
 ### P3: Your SSL renewal problem (Cloudflare)
 11. [ ] Read upstream #2881 workaround to find the real renewal fault
-12. [ ] Lock/queue certbot so runs don't clash ("Another instance of Certbot is already running", #2048)
+12. [x] Lock/queue certbot so runs don't clash ("Another instance of Certbot is already running", #2048)
 13. [ ] Pre-install + pin `certbot-dns-cloudflare` and certbot stack in base image (base TODO section 5)
 14. [ ] Renewal failures: retry with backoff, show status on Certificates page, Discord alert (section 3)
 15. [ ] Real visitor IP behind Cloudflare (`CF-Connecting-IP`) (section 8); needed before any rate limits/bans
