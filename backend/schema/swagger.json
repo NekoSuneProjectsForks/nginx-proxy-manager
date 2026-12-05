@@ -305,6 +305,9 @@
 			},
 			"post": {
 				"$ref": "./paths/tokens/post.json"
+			},
+			"delete": {
+				"$ref": "./paths/tokens/delete.json"
 			}
 		},
 		"/tokens/2fa": {

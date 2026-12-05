@@ -1,0 +1,33 @@
+{
+	"operationId": "logout",
+	"summary": "Log out the admin UI",
+	"description": "Clears the admin UI's HttpOnly login cookie. If the UI had used \"log in as user\", the admin's own login is restored instead. Only acts on requests sent with the `X-NPM-Client: 1` header; Bearer token clients have nothing to clear.",
+	"tags": ["tokens"],
+	"responses": {
+		"200": {
+			"description": "200 response",
+			"content": {
+				"application/json": {
+					"examples": {
+						"default": {
+							"value": {
+								"restored": false
+							}
+						}
+					},
+					"schema": {
+						"type": "object",
+						"additionalProperties": false,
+						"required": ["restored"],
+						"properties": {
+							"restored": {
+								"type": "boolean",
+								"description": "True when the admin's own login was restored after \"log in as user\""
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
