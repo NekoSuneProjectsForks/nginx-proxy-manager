@@ -48,6 +48,12 @@ const getProxyHostsUsingAccessListInLocations = async (accessListId) => {
 	return (Array.isArray(result[0]) ? result[0] : result) || [];
 };
 
+// Access-list passwords are stored as apr1 hashes, never plain text (#4600).
+// Older rows may still hold plain text until the migration runs; both are handled.
+const isApr1Hash = (pw) => typeof pw === "string" && pw.startsWith("$apr1$");
+const hashAccessPassword = async (pw) =>
+	isApr1Hash(pw) ? pw : (await utils.execFile("openssl", ["passwd", "-apr1", pw])).trim();
+
 const internalAccessList = {
 	/**
 	 * @param   {Access}  access
@@ -72,11 +78,13 @@ const internalAccessList = {
 		// Items
 		data.items.map((item) => {
 			promises.push(
-				accessListAuthModel.query().insert({
-					access_list_id: row.id,
-					username: item.username,
-					password: item.password,
-				}),
+				hashAccessPassword(item.password).then((password) =>
+					accessListAuthModel.query().insert({
+						access_list_id: row.id,
+						username: item.username,
+						password,
+					}),
+				),
 			);
 			return true;
 		});
@@ -156,11 +164,13 @@ const internalAccessList = {
 			data.items.map((item) => {
 				if (item.password) {
 					promises.push(
-						accessListAuthModel.query().insert({
-							access_list_id: data.id,
-							username: item.username,
-							password: item.password,
-						}),
+						hashAccessPassword(item.password).then((password) =>
+							accessListAuthModel.query().insert({
+								access_list_id: data.id,
+								username: item.username,
+								password,
+							}),
+						),
 					);
 				} else {
 					// This was supplied with an empty password, which means keep it but don't change the password
@@ -508,8 +518,7 @@ const internalAccessList = {
 							}
 							logger.info(`Adding: ${item.username}`);
 
-							utils
-								.execFile("openssl", ["passwd", "-apr1", item.password])
+							hashAccessPassword(item.password)
 								.then((res) => {
 									try {
 										fs.appendFileSync(htpasswdFile, `${item.username}:${res}\n`, {
