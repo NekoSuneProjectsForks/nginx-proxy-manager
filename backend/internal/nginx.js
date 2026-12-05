@@ -14,6 +14,10 @@ import utils from "../lib/utils.js";
 import { debug, nginx as logger } from "../logger.js";
 import accessListModel from "../models/access_list.js";
 import certificateModel from "../models/certificate.js";
+import deadHostModel from "../models/dead_host.js";
+import proxyHostModel from "../models/proxy_host.js";
+import redirectionHostModel from "../models/redirection_host.js";
+import streamModel from "../models/stream.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -168,7 +172,44 @@ const internalNginx = {
 					logger.error(e.message);
 					return;
 				}
+				// Mark that host offline with the nginx error, so the UI doesn't keep saying "Online"
+				await internalNginx.markConfigOffline(m[1], err.message);
 			}
+		}
+	},
+
+	/**
+	 * Sets nginx_online=false and nginx_err on the host a generated config file belongs to.
+	 *
+	 * @param {String} file     e.g. /data/nginx/proxy_host/12.conf
+	 * @param {String} message  nginx -t output
+	 */
+	markConfigOffline: async (file, message) => {
+		const m = /\/data\/nginx\/(proxy_host|redirection_host|dead_host|stream)\/(\d+)\.conf$/.exec(file);
+		if (!m) {
+			return;
+		}
+		const models = {
+			proxy_host: proxyHostModel,
+			redirection_host: redirectionHostModel,
+			dead_host: deadHostModel,
+			stream: streamModel,
+		};
+		const id = Number.parseInt(m[2], 10);
+		const nginxErr = String(message || "")
+			.split("\n")
+			.filter((line) => line.indexOf("/var/log/nginx/error.log") === -1)
+			.join("\n");
+		try {
+			const row = await models[m[1]].query().where("id", id).first();
+			if (row) {
+				await models[m[1]]
+					.query()
+					.where("id", id)
+					.patch({ meta: _.assign({}, row.meta, { nginx_online: false, nginx_err: nginxErr }) });
+			}
+		} catch (e) {
+			logger.error(`Could not mark ${file} offline: ${e.message}`);
 		}
 	},
 
@@ -230,6 +271,18 @@ const internalNginx = {
 						{ certificate: host.certificate },
 						host.locations[i],
 					);
+
+					// For a plain prefix location with a forward path, the template uses a rewrite plus a
+					// variable proxy_pass, so the upstream host is resolved at request time (a stopped
+					// container then can't stop nginx starting) while the path maps exactly as before.
+					// Only for simple characters; anything else keeps the literal proxy_pass.
+					const safePath = /^\/[A-Za-z0-9._~\-/%]*$/;
+					locationCopy.runtime_rewrite_prefix =
+						locationCopy.forward_path &&
+						safePath.test(String(locationCopy.path || "")) &&
+						safePath.test(String(locationCopy.forward_path))
+							? String(locationCopy.path).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+							: "";
 
 					// A location with its own access list overrides the host's,
 					// otherwise it inherits the host's access list
