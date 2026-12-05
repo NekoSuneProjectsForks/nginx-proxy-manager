@@ -26,13 +26,13 @@ Most important items from every section below, ranked by impact (security → th
 15. [x] Real visitor IP behind Cloudflare: `NPM_REAL_IP_HEADER=CF-Connecting-IP`
 
 ### P4: Your port forwarding (Streams) problem
-16. [ ] Validate stream ports (no 80/81/443/duplicates) and show bind errors (section 4)
-17. [ ] UI note: stream ports must be published in docker-compose
-18. [ ] Port ranges, access lists on streams (PR #5211), stream SSL/SNI (#1829)
+16. [x] Stream ports validated: 80/443/admin/3000 and same-protocol duplicates refused
+17. [x] Stream form explains publishing the port in docker-compose (translated for pt, pt-br, et, vi)
+18. [ ] ~~Access lists on streams~~ done (PR #5211 + fixes). Still to do: port ranges (#1969), stream SNI routing (#1829, #4119)
 
 ### P5: Protection (DDoS / bots / exploits)
-19. [ ] Rate limiting per host (PR #5184; #116)
-20. [ ] Ban list + auto-ban + GeoIP blocking (PR #6102; #39, #46)
+19. [x] Rate + connection limits for all hosts: `NPM_RATE_LIMIT`, `NPM_CONN_LIMIT`, `NPM_TRUSTED_IPS`. Still to do: per-host values in the UI (PR #5184)
+20. [ ] ~~Static IP blocklist (`NPM_BLOCKED_IPS`) and country blocking (`NPM_GEOIP_BLOCK`/`NPM_GEOIP_ALLOW`)~~ done. Still to do: automatic banning + ban list page (PR #6102)
 21. [ ] Bot challenge page / Anubis-style (#4682) and CrowdSec bouncer (PR #2677)
 22. [ ] ModSecurity + OWASP CRS (base image)
 
