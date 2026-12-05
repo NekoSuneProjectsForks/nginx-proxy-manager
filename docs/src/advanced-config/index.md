@@ -335,3 +335,31 @@ Failed automatic renewals back off (1h, 2h, 4h … up to 24h between tries) so t
 ```
 
 You get a message on the first failure, then at most daily (every run once a certificate has under 7 days left), and again when it renews.
+
+## Rate limits, IP blocking and country blocking
+
+These apply to every proxy, redirection and 404 host. Nothing changes unless you set them.
+
+```yml
+    environment:
+      # Layer 7 flood protection: requests per second per visitor IP (extra burst allowed, then 429)
+      NPM_RATE_LIMIT: '20'
+      NPM_RATE_LIMIT_BURST: '40'
+      # Max open connections per visitor IP (slowloris-style attacks)
+      NPM_CONN_LIMIT: '50'
+      # Never limited or blocked (your LAN, uptime monitors)
+      NPM_TRUSTED_IPS: '192.168.1.0/24'
+      # Always refused (connection closed with no answer)
+      NPM_BLOCKED_IPS: '203.0.113.7,198.51.100.0/24'
+      # Country blocking needs a free MaxMind GeoLite2-Country database file
+      NPM_GEOIP_DB: '/data/geoip/GeoLite2-Country.mmdb'
+      NPM_GEOIP_BLOCK: 'CN,RU'
+      # ...or allow only some countries instead (wins over NPM_GEOIP_BLOCK)
+      # NPM_GEOIP_ALLOW: 'GB,US'
+```
+
+- Private/LAN addresses and Let's Encrypt HTTP challenges are never country-blocked, so renewals keep working.
+- Behind Cloudflare, set `NPM_REAL_IP_HEADER: 'CF-Connecting-IP'` first, or every visitor counts as a Cloudflare IP.
+- If you set country blocking, remove any `load_module ... ngx_http_geoip2_module.so` line you added to `root_top.conf` yourself, as NPM now loads it.
+- Invalid values stop the container from starting, with a message saying which setting is wrong.
+- These limit Layer 7 (HTTP) attacks. Floods that fill your internet connection have to be stopped before they reach you (e.g. Cloudflare proxy or your host's DDoS filter).

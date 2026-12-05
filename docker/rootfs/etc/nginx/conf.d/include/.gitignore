@@ -1,3 +1,5 @@
 resolvers.conf
 admin-allow.conf
 real-ip-header.conf
+protection-http.conf
+protection-server.conf
