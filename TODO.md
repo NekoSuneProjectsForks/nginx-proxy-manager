@@ -48,7 +48,8 @@ Most important items from every section below, ranked by impact (security → th
 ### P7: Build
 29. [x] GitHub Actions Docker build (this PR)
 - [x] Gate both Docker builds on backend tests, schema validation, frontend Vitest and both lint runs
-30. [x] Trivy scan in both repos; base image builds to GHCR (docker-nginx-full PR #1); NPM uses it when repository variable `NPM_BASE_IMAGE` is set. Still to do: pin Actions to SHAs
+30. [x] Trivy scan in both repos; base image builds to GHCR (docker-nginx-full PR #1); NPM uses it when repository variable `NPM_BASE_IMAGE` is set. Actions pinned to commit SHAs
+- [x] Rebuild on `repository_dispatch` type `base-image-updated` using the configured base or upstream fallback
 
 ---
 
