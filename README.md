@@ -5,6 +5,10 @@ This fork adds runtime DNS for streams and supported custom locations,
 admin access controls, cookie-based UI sessions, and renewal status on
 Certificates. API clients can continue using Bearer tokens.
 
+### Try the combined image locally
+
+The draft PR preview artifacts bundle a Docker image, checksum and [loopback-only Compose setup](docker/preview/README.md). Select your CPU architecture. The optional GeoIP override blocks Japan only for the explicit hostnames you supply.
+
 ### Connect the base image
 
 1. Merge and publish [the base image](https://github.com/NekoSuneProjectsForks/docker-nginx-full)

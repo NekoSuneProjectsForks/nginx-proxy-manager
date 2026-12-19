@@ -1,0 +1,13 @@
+services:
+  app:
+    volumes:
+      - type: bind
+        source: ./GeoLite2-Country.mmdb
+        target: /geoip/country.mmdb
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      NPM_GEOIP_DB: /geoip/country.mmdb
+      NPM_GEOIP_BLOCK: JP
+      NPM_GEOIP_HOSTS: "${NPM_GEOIP_HOSTS:?Set NPM_GEOIP_HOSTS to the names to protect}"

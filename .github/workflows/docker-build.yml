@@ -164,11 +164,19 @@ jobs:
             --build-arg BUILD_COMMIT="${{ needs.frontend.outputs.commit }}" \
             --build-arg BUILD_DATE="${{ needs.frontend.outputs.date }}" .
           bash scripts/ci/protection-smoke.sh npm:preview
+          cd docker/preview
+          docker compose config --quiet
+          NPM_GEOIP_HOSTS=shop.example.com docker compose -f compose.yaml -f compose.geoip.yaml config --quiet
           docker save npm:preview | gzip -1 > npm-preview.tar.gz
+          sha256sum npm-preview.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: npm-preview-${{ matrix.arch }}
-          path: npm-preview.tar.gz
+          path: |
+            docker/preview/npm-preview.tar.gz
+            docker/preview/SHA256SUMS
+            docker/preview/compose*.yaml
+            docker/preview/README.md
           compression-level: 0
           retention-days: 2
           overwrite: true
