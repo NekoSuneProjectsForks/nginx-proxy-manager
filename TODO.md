@@ -44,7 +44,7 @@ Most important items from every section below, ranked by impact (security → th
 23. [x] Backup download in Settings → Backup (`GET /api/backup`), restore steps in docs. Still to do: restore by upload
 24. [ ] Themes + dark mode (#707) (section 1)
 25. [ ] Password-lock page for domains + subdomains (section 2)
-26. [x] Per-host upload size + upstream timeout. Still to do: per-host gzip (#812)
+26. [x] Per-host upload size + upstream timeout. Per-host gzip with opt-in asset compression (#812)
 27. [ ] Load balancing (#156; PR #5184), HTTP/3 (#1550; PR #5817)
 28. [ ] RTMP forwarding (section 5) and mail proxy (#1110)
 
@@ -195,7 +195,7 @@ Found by reading the templates (`backend/templates/`), the baked-in config (`doc
 - [ ] **Redirection hosts** accept codes 300–308, including 300, 304 and 305, which aren't real redirects. Limit to 301/302/303/307/308 and add a "keep query string only" option
 - [ ] **Dead hosts (404)** can't show a custom page. Add a custom HTML / theme page
 - [ ] **Default site** has no option for a custom 443 page; it always drops the handshake (`ssl_reject_handshake`). Add "show default page on HTTPS too" using a self-signed or wildcard cert
-- [ ] **`gzip on` but no `gzip_types`**, so only `text/html` is compressed; JS, CSS, JSON and SVG aren't. Add a sensible `gzip_types` list and a per-host toggle
+- [x] Per-host gzip supports JS, CSS, JSON, XML, SVG and plain text when enabled. Existing hosts inherit the global configuration.
 - [ ] **`proxy_set_header Accept-Encoding ""`** is set globally, so upstream compression is always turned off. Make it optional
 - [ ] **Asset caching (`assets.conf`)** caches 404s and ignores `Set-Cookie`/`Cache-Control` from the app, which can serve stale or wrong files. Make the cache time configurable, stop caching 404s, and add a "purge cache" button
 - [ ] **Block-exploits rules** (`block-exploits.conf`) are old regexes (e.g. `concat.*\(`) that block normal URLs on some apps. Make each group (SQL, file injection, user agents) toggleable per host, and log matches
@@ -265,7 +265,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #1618 **Update an existing custom cert** (34r), #5767, #4499, #4769 replace in place
 - [ ] #1829 **SSL + host (SNI) routing for streams** (34r), #4119 SNI-based stream routing (19r) → `ssl_preread` streams
 - [ ] #409 **Folders / groups / tags / search** (30r), #3308, #5002, #4445 descriptions, #5214 custom names, #5452 PR → section 1 UI
-- [ ] #257 **Custom timeouts per host** (32r) → section 8 missing features
+- [x] #257 **Custom timeouts per host** (32r) → section 8 missing features
 - [ ] #1417, #3518, #301, #4820, #5193, #1054, #4700, #6032 **Custom ACME server / EAB** (30r+17r+…); #1909 ZeroSSL, #3034 Google Trust, #4474 Buypass
 - [ ] #847, #551, #5368 **ModSecurity / Coraza WAF** (30r) → section 11
 - [ ] #401 **Access log in the UI** (27r), #2957, #3687 live view, #2395 metrics → PR #5648, PR #5974
@@ -274,7 +274,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #1969 **Stream port ranges** (22r), #4720 → section 4
 - [ ] #1605 Disable admin login (19r) (only behind VPN/LAN; risky, make it opt-in)
 - [ ] #1114 **PROXY protocol** (19r) → PRs #4105, #5511, #4505
-- [ ] #812 gzip per host (16r) → PR #5816
+- [x] #812 gzip per host (16r) → PR #5816
 - [x] #1807, #3970, #3295, #6045 Resolve stream and supported custom location targets at runtime (see P2 exceptions)
 - [x] #677 Configurable renewal interval (13r), #5483 short-lived certs → section 3
 - [ ] #4133, #4817 Angie (nginx fork) support (13r)
@@ -372,7 +372,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #5697 Custom locations take precedence over the cached-asset regex
 - [ ] #6090 Don't cache asset responses that set a cookie
 - [ ] #5815 Configurable asset cache lifetime per host
-- [ ] #5816 Per-host gzip controls
+- [x] #5816 Per-host gzip controls
 - [ ] #5714 Fix invalid HSTS policy (`preload` without `includeSubDomains`)
 - [ ] #6085 Keep the old `$hsts_header` variable working
 - [ ] #4262 Move the per-host `map` into the baked-in config once

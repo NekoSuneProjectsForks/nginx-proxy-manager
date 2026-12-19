@@ -485,6 +485,12 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Giao thức"
 	},
+	"host.gzip": {
+		"defaultMessage": "Nén gzip"
+	},
+	"host.gzip.inherit": {
+		"defaultMessage": "Dùng mặc định của máy chủ"
+	},
 	"host.max-body-size": {
 		"defaultMessage": "Dung lượng tải lên tối đa (MB)"
 	},

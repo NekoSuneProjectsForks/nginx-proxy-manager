@@ -54,6 +54,9 @@
 						"client_max_body_size": {
 							"$ref": "../../../components/proxy-host-object.json#/properties/client_max_body_size"
 						},
+						"gzip_mode": {
+							"$ref": "../../../components/proxy-host-object.json#/properties/gzip_mode"
+						},
 						"proxy_timeout": {
 							"$ref": "../../../components/proxy-host-object.json#/properties/proxy_timeout"
 						},

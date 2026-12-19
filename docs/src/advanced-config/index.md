@@ -369,6 +369,13 @@ Behind Cloudflare's proxy (orange cloud), every request comes from a Cloudflare 
 
 The header is only trusted on requests from private ranges and the Cloudflare/CloudFront ranges NPM already downloads (so leave the IP ranges fetch enabled). The default is `X-Real-IP`.
 
+## Gzip per proxy host
+
+In **Proxy Hosts**, edit the host and choose **Gzip compression** under **Details**.
+**Use server default** leaves existing nginx settings alone. **Enabled** also compresses CSS, JavaScript, JSON, XML, plain text and SVG. **Disabled** stops nginx from compressing responses for this host. An upstream application can still send compressed responses.
+
+If you already set `gzip`, `gzip_types` or `gzip_vary` in the host's Advanced configuration, keep the default or remove those directives before enabling the control.
+
 ## Certificate renewal timing
 
 Set `NPM_RENEWAL_INTERVAL_MINUTES` (1 to 1440, default 60) and `NPM_RENEWAL_BEFORE_DAYS` (1 to 90, default 30) on the app container and recreate it. Invalid values use the defaults. Choose a check interval well inside the renewal window.

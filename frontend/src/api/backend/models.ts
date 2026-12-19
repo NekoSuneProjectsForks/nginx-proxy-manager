@@ -169,6 +169,7 @@ export interface ProxyHost {
 	clientMaxBodySize: number;
 	// seconds, 0 = global default
 	proxyTimeout: number;
+	gzipMode: "inherit" | "on" | "off";
 	// Expansions:
 	owner?: User;
 	accessList?: AccessList;

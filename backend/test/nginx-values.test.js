@@ -401,6 +401,18 @@ describe("rendered templates", () => {
 		ipv6: true,
 		[field]: v,
 	});
+	it("only explicit gzip modes override inherited proxy compression", async () => {
+		const renderMode = (value) => render("proxy_host.conf", proxyCtx("gzip_mode")(value));
+		for (const value of [undefined, "inherit", "off; return 200;"]) {
+			assert.doesNotMatch(await renderMode(value), /gzip/);
+		}
+		const on = await renderMode("on");
+		assert.match(on, /gzip on;/);
+		assert.match(on, /gzip_types .*application\/json .*image\/svg\+xml;/);
+		const off = await renderMode("off");
+		assert.match(off, /gzip off;/);
+		assert.doesNotMatch(off, /gzip_types/);
+	});
 	const redirectCtx = (v) => ({
 		enabled: true,
 		id: 1,

@@ -485,6 +485,12 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Esquema"
 	},
+	"host.gzip": {
+		"defaultMessage": "Compressão gzip"
+	},
+	"host.gzip.inherit": {
+		"defaultMessage": "Usar padrão do servidor"
+	},
 	"host.max-body-size": {
 		"defaultMessage": "Tamanho máximo de upload (MB)"
 	},

@@ -485,6 +485,12 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Skeem"
 	},
+	"host.gzip": {
+		"defaultMessage": "Gzip-tihendus"
+	},
+	"host.gzip.inherit": {
+		"defaultMessage": "Kasuta serveri vaikesätet"
+	},
 	"host.max-body-size": {
 		"defaultMessage": "Suurim üleslaadimine (MB)"
 	},

@@ -10,8 +10,8 @@ import { hashAccessPassword, isApr1Hash, renderHtpasswd } from "../lib/access-pa
 import { up as hashPasswords } from "../migrations/20261205180000_hash_access_list_passwords.js";
 import * as streams from "../migrations/20261205190000_stream_access.js";
 import * as limits from "../migrations/20261205200000_proxy_host_limits.js";
-
 import * as renewal from "../migrations/20261219120000_certificate_renewal_status.js";
+import * as gzip from "../migrations/20261219160000_proxy_host_gzip.js";
 
 const databases = { sqlite: { client: "sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true } };
 // Only use the disposable service databases created for this CI job.
@@ -73,18 +73,26 @@ for (const [name, config] of Object.entries(databases)) {
 
 		await streams.up(db);
 		await limits.up(db);
+		await gzip.up(db);
 		await renewal.up(db);
 		assert.equal((await db("stream").first()).access_list_id, 0);
 		assert.equal((await db("proxy_host").first()).proxy_timeout, 0);
 		await db("stream").update({ access_list_id: 5 });
-		await db("proxy_host").update({ proxy_timeout: 30, client_max_body_size: 10 });
+		assert.equal((await db("proxy_host").first()).gzip_mode, "inherit");
+		await db("proxy_host").update({ gzip_mode: "off", proxy_timeout: 30, client_max_body_size: 10 });
 		await streams.up(db);
 		await limits.up(db);
+		await gzip.up(db);
 		await renewal.up(db);
 		assert.equal((await db("stream").first()).access_list_id, 5);
-		assert.deepEqual({ ...(await db("proxy_host").first()) }, { id: 1, proxy_timeout: 30, client_max_body_size: 10 });
+		assert.deepEqual(
+			{ ...(await db("proxy_host").first()) },
+			{ id: 1, gzip_mode: "off", proxy_timeout: 30, client_max_body_size: 10 },
+		);
 		await renewal.down(db);
 		await streams.down(db);
+		await gzip.down(db);
+		assert.equal(await db.schema.hasColumn("proxy_host", "gzip_mode"), false);
 		await limits.down(db);
 		assert.equal(await db.schema.hasColumn("proxy_host", "proxy_timeout"), false);
 	});

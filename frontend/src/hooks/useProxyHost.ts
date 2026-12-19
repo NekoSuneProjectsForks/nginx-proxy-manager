@@ -27,6 +27,7 @@ const fetchProxyHost = (id: number | "new") => {
 			trustForwardedProto: false,
 			clientMaxBodySize: 0,
 			proxyTimeout: 0,
+			gzipMode: "inherit",
 		} as ProxyHost);
 	}
 	return getProxyHost(id, ["owner"]);

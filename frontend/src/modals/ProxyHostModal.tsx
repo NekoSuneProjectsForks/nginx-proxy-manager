@@ -5,6 +5,7 @@ import { Field, Form } from "formik";
 import { type ReactNode, useState } from "react";
 import { Alert } from "react-bootstrap";
 import Modal from "react-bootstrap/Modal";
+import { useIntl } from "react-intl";
 import {
 	AccessField,
 	Button,
@@ -37,6 +38,7 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 	const [errorMsg, setErrorMsg] = useState<ReactNode | null>(null);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
+	const intl = useIntl();
 	const isAdmin = currentUser?.roles?.includes("admin");
 
 	const onSubmit = async (values: any, { setSubmitting }: any) => {
@@ -105,6 +107,7 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 							allowWebsocketUpgrade: data?.allowWebsocketUpgrade || false,
 							clientMaxBodySize: data?.clientMaxBodySize || 0,
 							proxyTimeout: data?.proxyTimeout || 0,
+							gzipMode: data?.gzipMode || "inherit",
 							// Locations tab
 							locations: data?.locations || [],
 							// SSL tab
@@ -360,6 +363,27 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 																	</Field>
 																</span>
 															</label>
+														</div>
+														<div className="mt-3">
+															<label className="form-label" htmlFor="gzipMode">
+																<T id="host.gzip" />
+															</label>
+															<Field
+																as="select"
+																name="gzipMode"
+																id="gzipMode"
+																className="form-select"
+															>
+																<option value="inherit">
+																	{intl.formatMessage({ id: "host.gzip.inherit" })}
+																</option>
+																<option value="on">
+																	{intl.formatMessage({ id: "enabled" })}
+																</option>
+																<option value="off">
+																	{intl.formatMessage({ id: "disabled" })}
+																</option>
+															</Field>
 														</div>
 														<div className="row mt-3">
 															<div className="col-md-6">
