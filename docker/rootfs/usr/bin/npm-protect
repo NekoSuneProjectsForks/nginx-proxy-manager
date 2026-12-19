@@ -1,0 +1,40 @@
+#!/bin/bash
+# Lists and lifts automatic bans (NPM_AUTOBAN) in the running nginx, through its local socket.
+#
+#   npm-protect status         number of banned clients
+#   npm-protect bans           banned clients: address (IPv6: /64 network), seconds left, ban count
+#   npm-protect unban <ip>     lift the ban on an address (IPv6: its whole /64) and forget its history
+#
+# Example: docker exec npm npm-protect unban 203.0.113.7
+set -euo pipefail
+
+SOCKET="${NPM_PROTECT_SOCKET:-/run/nginx/npm-protect.sock}"
+
+usage() {
+	sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+}
+
+if [ ! -S "$SOCKET" ]; then
+	echo "Protection control socket not found. Is NPM_AUTOBAN (or NPM_BOT_CHALLENGE) set, and nginx running?" >&2
+	exit 1
+fi
+
+call() {
+	curl -sS --fail-with-body --unix-socket "$SOCKET" "$@"
+}
+
+case "${1:-}" in
+	status) call http://localhost/status ;;
+	bans)
+		echo -e "client\tseconds_left\tbans"
+		call http://localhost/bans | sort
+		;;
+	unban)
+		ip="${2:-}"
+		# Only address characters go into the request
+		[[ "$ip" =~ ^[0-9a-fA-F:.]+(/64)?$ ]] || { echo "Usage: npm-protect unban <ip>" >&2; exit 2; }
+		call -X POST "http://localhost/unban?ip=${ip//\//%2F}"
+		;;
+	*) usage ;;
+esac
