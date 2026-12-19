@@ -299,6 +299,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 
 #### Bugs: SSL / Let's Encrypt / Cloudflare (your expiring certs)
 - [x] #2881 Serve real HTTP-01 tokens through the ACME webroot even with Force SSL
+- [x] Keep live hosts running during DNS issuance and restore HTTP host configs before the final reload on success or failure
 - [ ] #2011 SSL certificate error (32r, 148c), #3324 internal error on new cert (21r, 82c), #2713 (75c), #396 renew Internal Error (73c), #1816 "Renew now" internal error (40c), #3979 auto-renew Internal Error, #1856, #2267 all renewals fail
 - [x] #2048 Serialize Certbot and prevent overlapping operations on the same credential file
 - [ ] #4636, #4635, #3305, #3599, #4625 **Cloudflare DNS challenge fails**; #3824 Cloudflare pip package "missing" though installed; #2381 cloudflare plugin install fails → pre-install plugin in base image (base TODO section 5)
@@ -311,7 +312,8 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
 - [ ] #4415, #5635, #3863 IPv6 issues with Let's Encrypt; #3954 network unreachable to ACME
 - [ ] #4711 propagation seconds not applied; #3968 stale DNS credentials; #4450 cached credentials; #5655 credentials blank when editing
-- [ ] #5704 Saving before cert list loads issues duplicate certs; #2054, #6089 `nice_name` too long; #4370, #5113, #4416 cert shown "Inactive" when used on redirection hosts; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
+- [x] #2054, #6089 Bound generated `nice_name` to 255 characters while retaining every domain
+- [ ] #5704 Saving before cert list loads issues duplicate certs; #4370, #5113, #4416 cert shown "Inactive" when used on redirection hosts; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
 - [ ] #4140, #4155, #4457, #3752 wrong cert / "unrecognized name"; #4352, #2875 host offline when cert assigned; #5021 dead host ignores SSL
 - [ ] DNS plugin breakages: #3432 Porkbun, #4914 Porkbun install, #3871 regru, #4343 INWX, #3644 ClouDNS, #3821 Oracle (PR #5706), #5516 EuroDNS, #5600 Hetzner, #5418 FreeDNS, #3447 websupport, #4200, #1706 netcup, #3544 GoDaddy, #4191 OVH, #2709 Infomaniak, #3098 ACME-DNS, #5786 reg.ru mTLS, #5139 base domain, #5140 deSEC
 - [ ] DNS provider requests: #3753 ipv64 (13r), #1106/#2178 All-inkl, #1154 Strato, #3318 AutoDNS, #4340 Squarespace, #4036 NameSilo, #4291 Dreamhost, #2153 Hurricane Electric, #4203 name.com, #961/#2352 FreeDNS, #1295 Servercow, #1795 hosting.de, #3278 cyon, #4649 Openprovider, #4506 simply.com, #5329 Technitium, #4749 Dynv6, #4568, #4543 BIND, #5580 regfish, #5755 Huawei, #5912, #5896, #5942

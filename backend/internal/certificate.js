@@ -339,7 +339,10 @@ const internalCertificate = {
 		data.owner_user_id = access.token.getUserId(1);
 
 		if (data.provider === "letsencrypt") {
-			data.nice_name = data.domain_names.join(", ");
+			// The label is VARCHAR(255). Never shorten the actual SAN list.
+			const label = data.domain_names.join(", ");
+			const chars = Array.from(label);
+			data.nice_name = chars.length > 255 ? `${chars.slice(0, 252).join("")}...` : label;
 		}
 
 		// this command really should clean up and delete the cert if it can't fully succeed
@@ -347,21 +350,6 @@ const internalCertificate = {
 
 		try {
 			if (certificate.provider === "letsencrypt") {
-				// Request a new Cert from LE. Let the fun begin.
-
-				// 1. Find out any hosts that are using any of the hostnames in this cert
-				// 2. Disable them in nginx temporarily
-				// 3. Generate the LE config
-				// 4. Request cert
-				// 5. Remove LE config
-				// 6. Re-instate previously disabled hosts
-
-				// 1. Find out any hosts that are using any of the hostnames in this cert
-				const inUseResult = await internalHost.getHostsWithDomains(certificate.domain_names);
-
-				// 2. Disable them in nginx temporarily
-				await internalCertificate.disableInUseHosts(inUseResult);
-
 				const user = await userModel.query().where("is_deleted", 0).andWhere("id", data.owner_user_id).first();
 				if (!user?.email) {
 					throw new error.ValidationError(
@@ -369,41 +357,11 @@ const internalCertificate = {
 					);
 				}
 
-				// With DNS challenge no config is needed, so skip 3 and 5.
 				if (certificate.meta?.dns_challenge) {
-					try {
-						await internalNginx.reload();
-						// 4. Request cert
-						await internalCertificate.requestLetsEncryptSslWithDnsChallenge(certificate, user.email);
-						await internalNginx.reload();
-						// 6. Re-instate previously disabled hosts
-						await internalCertificate.enableInUseHosts(inUseResult);
-					} catch (err) {
-						// In the event of failure, revert things and throw err back
-						await internalCertificate.enableInUseHosts(inUseResult);
-						await internalNginx.reload();
-						throw err;
-					}
+					// DNS-01 never needs an HTTP challenge server or a change to live traffic.
+					await internalCertificate.requestLetsEncryptSslWithDnsChallenge(certificate, user.email);
 				} else {
-					// 3. Generate the LE config
-					try {
-						await internalNginx.generateLetsEncryptRequestConfig(certificate);
-						await internalNginx.reload();
-						setTimeout(() => {}, 5000);
-						// 4. Request cert
-						await internalCertificate.requestLetsEncryptSsl(certificate, user.email);
-						// 5. Remove LE config
-						await internalNginx.deleteLetsEncryptRequestConfig(certificate);
-						await internalNginx.reload();
-						// 6. Re-instate previously disabled hosts
-						await internalCertificate.enableInUseHosts(inUseResult);
-					} catch (err) {
-						// In the event of failure, revert things and throw err back
-						await internalNginx.deleteLetsEncryptRequestConfig(certificate);
-						await internalCertificate.enableInUseHosts(inUseResult);
-						await internalNginx.reload();
-						throw err;
-					}
+					await internalCertificate.issueHttpCertificate(certificate, user.email);
 				}
 
 				// At this point, the letsencrypt cert should exist on disk.
@@ -445,6 +403,24 @@ const internalCertificate = {
 		await internalCertificate.addCreatedAuditLog(access, certificate.id, utils.omitRow(omissions())(data));
 
 		return utils.omitRow(omissions())(certificate);
+	},
+
+	issueHttpCertificate: async (certificate, email) => {
+		const hosts = await internalHost.getHostsWithDomains(certificate.domain_names);
+		try {
+			await internalCertificate.disableInUseHosts(hosts);
+			await internalNginx.generateLetsEncryptRequestConfig(certificate);
+			await internalNginx.reload();
+			await internalCertificate.requestLetsEncryptSsl(certificate, email);
+		} finally {
+			// Restore the real hosts BEFORE the final reload on both success and failure.
+			try {
+				await internalNginx.deleteLetsEncryptRequestConfig(certificate);
+			} finally {
+				await internalCertificate.enableInUseHosts(hosts);
+				await internalNginx.reload();
+			}
+		}
 	},
 
 	addCreatedAuditLog: async (access, certificate_id, meta) => {
