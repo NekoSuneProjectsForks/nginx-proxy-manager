@@ -15,6 +15,7 @@ Most important items from every section below, ranked by impact (security → th
 ### P2: One broken thing takes everything down
 7. [x] One broken config blocks every save/renewal/reload → disable only the broken file (section 8, upstream PRs #6092, #6018–#6021)
 8. [x] Streams + custom locations crash nginx when the target host is down → runtime DNS for streams and custom locations (regex/exact-match locations with a forward path still resolve at load) → `resolver` in `stream {}` + variables in `proxy_pass` (section 8, PRs #5487, #2714; issues #3295, #3970, #6045, #1807)
+- [x] Verify quoted runtime DNS targets, literal and rewritten paths, and unchanged empty-path forwarding
 9. [x] Config silently deleted but UI says "Online" → status column now uses nginx's result (offline + error tooltip), set-aside configs marked offline. Still to do: "regenerate all configs" button (PR #6021) (#5735, #5690, #5532) → show real `nginx -t` result (PR #5916) + "regenerate all configs" (PR #6021)
 10. [x] Deleting a cert in use breaks all its hosts (#3465, #4288) → already blocked in our code
 
@@ -174,8 +175,8 @@ Found by reading the templates (`backend/templates/`), the baked-in config (`doc
 
 ### High: these break things
 - [ ] **One broken config blocks every save.** `configure()` in `internal/nginx.js` runs `nginx -t` *before* writing the new config, and `reload()` runs it again. If any other host or stream is already broken, every save, cert renewal and reload fails. Fix: find and disable the broken file (rename to `.err`) and carry on, or test only the new file
-- [ ] **Streams with a hostname crash nginx.** `stream.conf` uses `proxy_pass {{ forwarding_host }}:{{ forwarding_port }}` with a literal name, and the `stream {}` block in `nginx.conf` has no `resolver` (`resolvers.conf` is only included in `http {}`). If the target container or hostname is down or unresolvable, `nginx -t` fails, which takes everything down (see above). Fix: include the resolvers in `stream {}` and `set` a variable for the upstream so it's resolved at runtime. This is probably the main reason port forwarding "is completely broken"
-- [ ] **Custom locations have the same problem.** `_location.conf` uses `proxy_pass {{ forward_scheme }}://{{ forward_host }}:...` literally, while the main location uses `$server` variables. A custom location pointing at a stopped container breaks `nginx -t` for every host. Use variables the same way as `proxy.conf`
+- [x] Stream hosts use a quoted variable and the stream resolver.
+- [x] Custom locations use runtime DNS except non-prefix locations with a forward path.
 - [ ] **Stream ports aren't checked.** You can set `incoming_port` to 80, 81, 443 or a port another stream already uses. nginx then fails on bind. Validate in `internal/stream.js` and show the error
 - [ ] **Real visitor IP is wrong behind Cloudflare.** `nginx.conf` sets `real_ip_header X-Real-IP`, but Cloudflare sends `CF-Connecting-IP`, so logs, access lists and rate limits see Cloudflare's IP. Add a per-host or global "Behind Cloudflare" toggle that uses `CF-Connecting-IP` with the Cloudflare ranges already in `ip_ranges.conf`. Access lists with IP rules don't work properly behind Cloudflare until this is fixed
 
@@ -326,7 +327,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #5486 `proxy_buffer_size` in custom config deletes it; #4759 `_location.conf` fix; #4716
 
 #### Bugs: streams (your "port forwarding broken")
-- [ ] #3295 **Web UI fails to start when a stream host is unavailable**, #3970 unreachable upstream prevents start, #6045 → resolver in `stream {}` (section 8 top fix)
+- [x] #3295 **Web UI fails to start when a stream host is unavailable**, #3970 unreachable upstream prevents start, #6045 → resolver in `stream {}` (section 8 top fix)
 - [ ] #2124, #4687 (Proxmox LXC), #4556 Streams UI error 500, #4704 stream with SSL "must NOT have additional properties", #5599 visual issue, #3337 real IP on streams, #1449 IPv6
 
 #### Bugs: startup / upgrade / database / install
@@ -344,7 +345,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 ### PRs: nginx config / templates (most useful for us)
 - [ ] #6092 Take broken hosts offline in `bulkGenerateConfigs` (same as section 8 "One broken config blocks every save")
 - [ ] #5916 Show nginx config errors for proxy hosts in the UI
-- [ ] #2714 Use variables for `proxy_pass` (fixes custom locations to stopped containers)
+- [x] #2714 Use variables for `proxy_pass` (fixes custom locations to stopped containers)
 - [ ] #4348, #1844 Use `$proxy_add_x_forwarded_for` / proper headers in custom locations
 - [ ] #5890 Bracket IPv6 hosts in custom locations
 - [ ] #5697 Custom locations take precedence over the cached-asset regex
@@ -413,7 +414,7 @@ These are the most valuable ones for the fork. Several overlap with sections 4, 
 - [ ] **#5184** Rate limiting (`limit_req`) + rate-limit options + **load balancing** (`least_conn`, upstreams), with UI fields (commit says "Portuguese locale", but it's this)
 - [ ] **#5974** Traffic statistics: log parser, GeoIP lookup, local or InfluxDB storage, traffic panel in the UI
 - [ ] **#6018, #6019, #6020, #6021** (same author, stacked): nginx error "blame" (which host broke `nginx -t`), host status column, startup config validation, **upstream DNS discovery and health checks**, custom location modes, and a **"regenerate all configs"** button. Directly fixes section 8's "one broken config blocks every save" and the stream/custom-location DNS problems
-- [ ] **#5487** `dynamic_upstream_resolve` option: resolve upstream hostnames at runtime with `resolver` (the stream/custom-location crash fix)
+- [x] **#5487** `dynamic_upstream_resolve` option: resolve upstream hostnames at runtime with `resolver` (the stream/custom-location crash fix)
 - [ ] **#5211** Access lists on **streams** (`_access_stream.conf`)
 - [ ] **#5563** **mTLS**: client CA certificates on access lists, "drop unauthorized" on proxy hosts; **#4658** script to make `.p12` client certs
 - [ ] **#5817** **HTTP/3 / QUIC** per proxy host (`http3_listener.conf`, alt-svc headers); also **#5587**
