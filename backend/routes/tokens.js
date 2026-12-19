@@ -1,4 +1,5 @@
 import express from "express";
+import { clearTokenCookie, isUiClient, PREV_TOKEN_COOKIE, readCookie, sendToken, setTokenCookie, TOKEN_COOKIE } from "../lib/express/auth-cookie.js";
 import internalToken from "../internal/token.js";
 import jwtdecode from "../lib/express/jwt-decode.js";
 import createRateLimiter from "../lib/express/rate-limit.js";
@@ -76,11 +77,31 @@ router
 				expiry: typeof req.query.expiry !== "undefined" ? req.query.expiry : null,
 				scope: typeof req.query.scope !== "undefined" ? req.query.scope : null,
 			});
-			res.status(200).send(data);
+			sendToken(req, res, data);
 		} catch (err) {
 			debug(logger, `${req.method.toUpperCase()} ${req.path}: ${err}`);
 			next(err);
 		}
+	})
+
+	/**
+	 * DELETE /tokens
+	 *
+	 * Log the admin UI out: clear its cookie. After "log in as user", go back to the
+	 * admin's own token instead.
+	 */
+	.delete((req, res) => {
+		if (!isUiClient(req)) {
+			return res.status(200).send({ restored: false });
+		}
+		const prev = readCookie(req, PREV_TOKEN_COOKIE);
+		clearTokenCookie(req, res, PREV_TOKEN_COOKIE);
+		if (prev) {
+			setTokenCookie(req, res, { token: prev });
+			return res.status(200).send({ restored: true });
+		}
+		clearTokenCookie(req, res, TOKEN_COOKIE);
+		return res.status(200).send({ restored: false });
 	})
 
 	/**
@@ -92,7 +113,7 @@ router
 		try {
 			const data = await apiValidator(getValidationSchema("/tokens", "post"), req.body);
 			const result = await internalToken.getTokenFromEmail(data);
-			res.status(200).send(result);
+			sendToken(req, res, result);
 		} catch (err) {
 			debug(logger, `${req.method.toUpperCase()} ${req.path}: ${err}`);
 			next(err);
@@ -114,7 +135,7 @@ router
 		try {
 			const { challenge_token, code } = await apiValidator(getValidationSchema("/tokens/2fa", "post"), req.body);
 			const result = await internalToken.verify2FA(challenge_token, code);
-			res.status(200).send(result);
+			sendToken(req, res, result);
 		} catch (err) {
 			debug(logger, `${req.method.toUpperCase()} ${req.path}: ${err}`);
 			next(err);

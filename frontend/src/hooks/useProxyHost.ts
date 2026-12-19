@@ -25,6 +25,8 @@ const fetchProxyHost = (id: number | "new") => {
 			hstsEnabled: false,
 			hstsSubdomains: false,
 			trustForwardedProto: false,
+			clientMaxBodySize: 0,
+			proxyTimeout: 0,
 		} as ProxyHost);
 	}
 	return getProxyHost(id, ["owner"]);

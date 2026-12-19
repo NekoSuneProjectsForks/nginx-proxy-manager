@@ -461,6 +461,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Esquema"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Tamanho máximo de upload (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Vazio = padrão (2000 MB). Aumente para arquivos grandes, reduza para bloquear requisições enormes."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Tempo limite do upstream (segundos)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Vazio = padrão (90). Aumente para aplicações lentas, downloads ou uploads longos."
+	},
 	"hosts": {
 		"defaultMessage": "Hosts"
 	},
@@ -734,6 +746,18 @@
 	"settings": {
 		"defaultMessage": "Configurações"
 	},
+	"settings.backup": {
+		"defaultMessage": "Backup"
+	},
+	"settings.backup.description": {
+		"defaultMessage": "Baixe tudo o que é necessário para reconstruir este servidor: hosts, streams, listas de acesso, configurações personalizadas, todos os certificados SSL e uma cópia do banco de dados. Os logs ficam de fora. Guarde o arquivo em um lugar seguro: ele contém suas chaves privadas."
+	},
+	"settings.backup.download": {
+		"defaultMessage": "Baixar backup"
+	},
+	"settings.backup.restore-help": {
+		"defaultMessage": "Para restaurar: pare o contêiner, extraia data/ para o volume /data e etc/letsencrypt/ para /etc/letsencrypt (com SQLite, copie também npm-backup/database.sqlite para /data/database.sqlite) e inicie-o novamente."
+	},
 	"settings.default-site": {
 		"defaultMessage": "Site Padrão"
 	},
@@ -781,6 +805,9 @@
 	},
 	"stream.incoming-port": {
 		"defaultMessage": "Porta de Entrada"
+	},
+	"stream.incoming-port.docker-hint": {
+		"defaultMessage": "No Docker, esta porta também precisa ser publicada no arquivo compose, ex.: \"{port}:{port}\" e \"{port}:{port}/udp\" para UDP, e depois recriar o contêiner. Sem isso, o stream não recebe nada."
 	},
 	"streams": {
 		"defaultMessage": "Streams"

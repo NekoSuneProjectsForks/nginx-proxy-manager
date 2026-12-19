@@ -4,7 +4,8 @@ import type { TokenResponse } from "src/api/backend";
 export const TOKEN_KEY = "authentications";
 
 export class AuthStore {
-	// Get all tokens from stack
+	// The login token itself lives in an HttpOnly cookie set by the API, so scripts can't read it.
+	// Only each login's expiry is kept here, to know whether the UI is logged in.
 	get tokens() {
 		const t = localStorage.getItem(TOKEN_KEY);
 		let tokens = [];
@@ -14,6 +15,11 @@ export class AuthStore {
 			} catch (e) {
 				console.error("Failed to parse tokens from localStorage", e);
 			}
+		}
+		// Drop any token value left in storage by older versions
+		if (tokens.some((x: { token?: string }) => x?.token)) {
+			tokens = tokens.map((x: { expires: string }) => ({ token: "", expires: x.expires }));
+			localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
 		}
 		return tokens;
 	}
@@ -65,14 +71,14 @@ export class AuthStore {
 	}
 
 	// Set a single token on the stack
-	set({ token, expires }: TokenResponse) {
-		localStorage.setItem(TOKEN_KEY, JSON.stringify([{ token, expires }]));
+	set({ expires }: TokenResponse) {
+		localStorage.setItem(TOKEN_KEY, JSON.stringify([{ token: "", expires }]));
 	}
 
 	// Add a token to the END of the stack
-	add({ token, expires }: TokenResponse) {
+	add({ expires }: TokenResponse) {
 		const t = this.tokens;
-		t.push({ token, expires });
+		t.push({ token: "", expires });
 		localStorage.setItem(TOKEN_KEY, JSON.stringify(t));
 	}
 

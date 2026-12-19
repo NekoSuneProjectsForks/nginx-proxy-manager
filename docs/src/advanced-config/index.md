@@ -266,3 +266,139 @@ And you'll probably want to expose that port as well
 ```
 
 Then you'll be able to access admin UI at `http://localhost:8000`
+
+## Securing the Admin UI
+
+Anyone who can log in to the admin UI controls every site behind it, so keep it off the public internet.
+
+### Only publish port 81 to your own network
+
+Bind the admin port to localhost, a LAN address or a VPN address instead of every interface:
+
+```yml
+    ports:
+      - '80:80'
+      - '443:443'
+      # Only reachable from this machine (use an SSH tunnel or a VPN to get to it)
+      - '127.0.0.1:81:81'
+      # ...or only from your LAN address, e.g.
+      # - '192.168.1.10:81:81'
+```
+
+### Allow only certain IPs
+
+`NPM_ADMIN_ALLOWED_IPS` is a comma separated list of IP addresses or CIDR ranges. Anyone else gets `403` on the admin port. The container won't start if an entry isn't a valid address.
+
+```yml
+    environment:
+      NPM_ADMIN_ALLOWED_IPS: '192.168.1.0/24,10.8.0.0/24'
+```
+
+### Require two-factor authentication
+
+`NPM_REQUIRE_2FA` makes 2FA mandatory: `admins` for admin users only, or `all` for every user. Users who haven't turned 2FA on can still log in and set it up from their profile, but every other action is refused until they do.
+
+```yml
+    environment:
+      NPM_REQUIRE_2FA: 'admins'
+```
+
+### Using the admin UI from another address
+
+The API only accepts browser requests from the admin UI's own address. If you load the UI from a different origin (for example a dashboard that embeds it), list that origin:
+
+```yml
+    environment:
+      CORS_ALLOWED_ORIGINS: 'https://npm.example.com'
+```
+
+The admin UI keeps its login in an HttpOnly cookie, so scripts on the page can't read it. Scripts and tools that call the API with `Authorization: Bearer <token>` work as before.
+
+## Real visitor IP behind Cloudflare
+
+Behind Cloudflare's proxy (orange cloud), every request comes from a Cloudflare IP, so logs, access lists and rate limits see Cloudflare instead of the visitor. Tell nginx to read Cloudflare's header:
+
+```yml
+    environment:
+      NPM_REAL_IP_HEADER: 'CF-Connecting-IP'
+```
+
+The header is only trusted on requests from private ranges and the Cloudflare/CloudFront ranges NPM already downloads (so leave the IP ranges fetch enabled). The default is `X-Real-IP`.
+
+## Certificate renewal alerts
+
+Failed automatic renewals back off (1h, 2h, 4h … up to 24h between tries) so they don't hit Let's Encrypt's rate limits. To be told when a renewal fails, set a Discord or Slack incoming-webhook URL:
+
+```yml
+    environment:
+      NPM_ALERT_WEBHOOK_URL: 'https://discord.com/api/webhooks/...'
+```
+
+You get a message on the first failure, then at most daily (every run once a certificate has under 7 days left), and again when it renews.
+
+## Rate limits, IP blocking and country blocking
+
+These apply to every proxy, redirection and 404 host. Nothing changes unless you set them.
+
+```yml
+    environment:
+      # Layer 7 flood protection: requests per second per visitor IP (extra burst allowed, then 429)
+      NPM_RATE_LIMIT: '20'
+      NPM_RATE_LIMIT_BURST: '40'
+      # Max open connections per visitor IP (slowloris-style attacks)
+      NPM_CONN_LIMIT: '50'
+      # Never limited or blocked (your LAN, uptime monitors)
+      NPM_TRUSTED_IPS: '192.168.1.0/24'
+      # Always refused (connection closed with no answer)
+      NPM_BLOCKED_IPS: '203.0.113.7,198.51.100.0/24'
+      # Country blocking needs a free MaxMind GeoLite2-Country database file
+      NPM_GEOIP_DB: '/data/geoip/GeoLite2-Country.mmdb'
+      NPM_GEOIP_BLOCK: 'CN,RU'
+      # ...or allow only some countries instead (wins over NPM_GEOIP_BLOCK)
+      # NPM_GEOIP_ALLOW: 'GB,US'
+```
+
+- Private/LAN addresses and Let's Encrypt HTTP challenges are never country-blocked, so renewals keep working.
+- Behind Cloudflare, set `NPM_REAL_IP_HEADER: 'CF-Connecting-IP'` first, or every visitor counts as a Cloudflare IP.
+- If you set country blocking, remove any `load_module ... ngx_http_geoip2_module.so` line you added to `root_top.conf` yourself, as NPM now loads it.
+- Invalid values stop the container from starting, with a message saying which setting is wrong.
+- These limit Layer 7 (HTTP) attacks. Floods that fill your internet connection have to be stopped before they reach you (e.g. Cloudflare proxy or your host's DDoS filter).
+
+### Automatic banning (like fail2ban)
+
+```yml
+    environment:
+      NPM_AUTOBAN: 'true'
+      NPM_AUTOBAN_THRESHOLD: '30'   # error answers (400/401/403/404/405/429/444)...
+      NPM_AUTOBAN_WINDOW: '60'      # ...within this many seconds...
+      NPM_AUTOBAN_TIME: '3600'      # ...ban the IP for this long
+```
+
+Scanners probing for `/wp-login.php`, `/.env` and the like, brute-force attempts and IPs that keep hitting the rate limit get refused (connection closed) for the ban time. Bans show in the nginx error log as `[npm-autoban]`. `NPM_TRUSTED_IPS` are never banned. Bans are kept in memory, so a restart clears them.
+
+### Bot challenge ("checking your browser" page)
+
+```yml
+    environment:
+      NPM_BOT_CHALLENGE: 'example.com,*.example.org'   # or 'all'
+      NPM_BOT_CHALLENGE_DIFFICULTY: '4'                # 3-6, default 4 (about a second on a phone)
+```
+
+Visitors to those domains first get a short "Checking your browser…" page that solves a small proof-of-work in JavaScript, then a cookie that lets them through for a day. Bots and scrapers that don't run JavaScript never reach the site (similar to Anubis or Cloudflare's challenge). API clients, apps and RSS readers can't pass it either, so only list domains that people visit in a browser. Let's Encrypt challenges and `NPM_TRUSTED_IPS` skip it.
+
+## Backup and restore
+
+Admins can download a full backup from **Settings → Backup** (or `GET /api/backup`). It's a `.tar.gz` with:
+
+- `data/`: hosts, streams, access lists, custom configs and custom certificates
+- `etc/letsencrypt/`: Let's Encrypt certificates and renewal settings
+- `npm-backup/database.sqlite`: a consistent copy of the SQLite database, or `npm-backup/database.json` (every table) with MySQL/MariaDB/Postgres
+
+Logs are left out. The file contains your private keys, so store it safely.
+
+To restore:
+
+1. Stop the container.
+2. Extract `data/` into your `/data` volume and `etc/letsencrypt/` into your `/etc/letsencrypt` volume.
+3. With SQLite, copy `npm-backup/database.sqlite` to `/data/database.sqlite`. With MySQL/MariaDB/Postgres, restore your database from your own database backup (the JSON copy is there for reference and recovery).
+4. Start the container. Host configs are rebuilt from the database.

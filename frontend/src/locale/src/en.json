@@ -461,6 +461,18 @@
 	"host.forward-scheme": {
 		"defaultMessage": "Scheme"
 	},
+	"host.max-body-size": {
+		"defaultMessage": "Max upload size (MB)"
+	},
+	"host.max-body-size.hint": {
+		"defaultMessage": "Empty = default (2000 MB). Raise it for big file uploads, lower it to stop huge requests."
+	},
+	"host.proxy-timeout": {
+		"defaultMessage": "Upstream timeout (seconds)"
+	},
+	"host.proxy-timeout.hint": {
+		"defaultMessage": "Empty = default (90). Raise it for slow apps, long downloads or uploads."
+	},
 	"hosts": {
 		"defaultMessage": "Hosts"
 	},
@@ -734,6 +746,18 @@
 	"settings": {
 		"defaultMessage": "Settings"
 	},
+	"settings.backup": {
+		"defaultMessage": "Backup"
+	},
+	"settings.backup.description": {
+		"defaultMessage": "Download everything needed to rebuild this server: hosts, streams, access lists, custom configs, all SSL certificates and a copy of the database. Logs are left out. Keep the file somewhere safe: it contains your private keys."
+	},
+	"settings.backup.download": {
+		"defaultMessage": "Download backup"
+	},
+	"settings.backup.restore-help": {
+		"defaultMessage": "To restore: stop the container, extract data/ into your /data volume and etc/letsencrypt/ into /etc/letsencrypt (with SQLite, also copy npm-backup/database.sqlite to /data/database.sqlite), then start it again."
+	},
 	"settings.default-site": {
 		"defaultMessage": "Default Site"
 	},
@@ -781,6 +805,9 @@
 	},
 	"stream.incoming-port": {
 		"defaultMessage": "Incoming Port"
+	},
+	"stream.incoming-port.docker-hint": {
+		"defaultMessage": "In Docker, this port must also be published in your compose file, e.g. \"{port}:{port}\" and \"{port}:{port}/udp\" for UDP, then recreate the container. Without that, the stream can't receive anything."
 	},
 	"streams": {
 		"defaultMessage": "Streams"

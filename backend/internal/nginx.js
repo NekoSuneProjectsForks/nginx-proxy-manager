@@ -4,11 +4,20 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import _ from "lodash";
 import errs from "../lib/error.js";
-import { assertAccessListRenderable, assertHostRenderable, isTokenSafe, unsafeValueError } from "../lib/nginx-values.js";
+import {
+	assertAccessListRenderable,
+	assertHostRenderable,
+	isTokenSafe,
+	unsafeValueError,
+} from "../lib/nginx-values.js";
 import utils from "../lib/utils.js";
 import { debug, nginx as logger } from "../logger.js";
 import accessListModel from "../models/access_list.js";
 import certificateModel from "../models/certificate.js";
+import deadHostModel from "../models/dead_host.js";
+import proxyHostModel from "../models/proxy_host.js";
+import redirectionHostModel from "../models/redirection_host.js";
+import streamModel from "../models/stream.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -31,10 +40,10 @@ const internalNginx = {
 	configure: (model, host_type, host) => {
 		let combined_meta = {};
 
+		// Set aside any *other* host's broken config first, so one bad file can't block every save.
 		return internalNginx
-			.test()
+			.quarantineBrokenConfigs(internalNginx.getConfigName(host_type, host.id))
 			.then(() => {
-				// Nginx is OK
 				// We're deleting this config regardless.
 				// Don't throw errors, as the file may not exist at all
 				// Delete the .err file too
@@ -136,11 +145,82 @@ const internalNginx = {
 	/**
 	 * @returns {Promise}
 	 */
+	/**
+	 * Runs `nginx -t`. While it fails because of a generated host config (proxy/redirection/404/stream)
+	 * other than `keepFile`, that file is renamed to `.err` so the rest of nginx keeps working.
+	 * Never throws: if nginx is still broken afterwards, the normal test/reload reports it.
+	 *
+	 * @param   {String} [keepFile]  config path that must not be moved (the host being saved)
+	 * @returns {Promise}
+	 */
+	quarantineBrokenConfigs: async (keepFile) => {
+		const re = /in (\/data\/nginx\/(?:proxy_host|redirection_host|dead_host|stream)\/\d+\.conf):\d+/;
+		for (let i = 0; i < 20; i++) {
+			try {
+				await internalNginx.test();
+				return;
+			} catch (err) {
+				const m = re.exec(err?.message || "");
+				if (!m || m[1] === keepFile || !fs.existsSync(m[1])) {
+					logger.warn("Nginx config test failed and no other host config could be set aside");
+					return;
+				}
+				logger.error(`Broken config ${m[1]} set aside as ${m[1]}.err so other hosts keep working`);
+				try {
+					fs.renameSync(m[1], `${m[1]}.err`);
+				} catch (e) {
+					logger.error(e.message);
+					return;
+				}
+				// Mark that host offline with the nginx error, so the UI doesn't keep saying "Online"
+				await internalNginx.markConfigOffline(m[1], err.message);
+			}
+		}
+	},
+
+	/**
+	 * Sets nginx_online=false and nginx_err on the host a generated config file belongs to.
+	 *
+	 * @param {String} file     e.g. /data/nginx/proxy_host/12.conf
+	 * @param {String} message  nginx -t output
+	 */
+	markConfigOffline: async (file, message) => {
+		const m = /\/data\/nginx\/(proxy_host|redirection_host|dead_host|stream)\/(\d+)\.conf$/.exec(file);
+		if (!m) {
+			return;
+		}
+		const models = {
+			proxy_host: proxyHostModel,
+			redirection_host: redirectionHostModel,
+			dead_host: deadHostModel,
+			stream: streamModel,
+		};
+		const id = Number.parseInt(m[2], 10);
+		const nginxErr = String(message || "")
+			.split("\n")
+			.filter((line) => line.indexOf("/var/log/nginx/error.log") === -1)
+			.join("\n");
+		try {
+			const row = await models[m[1]].query().where("id", id).first();
+			if (row) {
+				await models[m[1]]
+					.query()
+					.where("id", id)
+					.patch({ meta: _.assign({}, row.meta, { nginx_online: false, nginx_err: nginxErr }) });
+			}
+		} catch (e) {
+			logger.error(`Could not mark ${file} offline: ${e.message}`);
+		}
+	},
+
 	reload: () => {
-		return internalNginx.test().then(() => {
-			logger.info("Reloading Nginx");
-			return utils.execFile("/usr/sbin/nginx", ["-s", "reload"]);
-		});
+		return internalNginx
+			.quarantineBrokenConfigs()
+			.then(() => internalNginx.test())
+			.then(() => {
+				logger.info("Reloading Nginx");
+				return utils.execFile("/usr/sbin/nginx", ["-s", "reload"]);
+			});
 	},
 
 	/**
@@ -191,6 +271,18 @@ const internalNginx = {
 						{ certificate: host.certificate },
 						host.locations[i],
 					);
+
+					// For a plain prefix location with a forward path, the template uses a rewrite plus a
+					// variable proxy_pass, so the upstream host is resolved at request time (a stopped
+					// container then can't stop nginx starting) while the path maps exactly as before.
+					// Only for simple characters; anything else keeps the literal proxy_pass.
+					const safePath = /^\/[A-Za-z0-9._~\-/%]*$/;
+					locationCopy.runtime_rewrite_prefix =
+						locationCopy.forward_path &&
+						safePath.test(String(locationCopy.path || "")) &&
+						safePath.test(String(locationCopy.forward_path))
+							? String(locationCopy.path).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+							: "";
 
 					// A location with its own access list overrides the host's,
 					// otherwise it inherits the host's access list

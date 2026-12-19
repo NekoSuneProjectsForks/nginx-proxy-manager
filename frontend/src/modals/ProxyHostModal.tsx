@@ -49,6 +49,9 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 			...values,
 		};
 		payload.locations = (values.locations || []).filter((location: any) => location.path?.trim() !== "");
+		// Number inputs give strings; empty means "use the default" (0)
+		payload.clientMaxBodySize = Number.parseInt(values.clientMaxBodySize, 10) || 0;
+		payload.proxyTimeout = Number.parseInt(values.proxyTimeout, 10) || 0;
 
 		if (!isAdmin) {
 			delete payload.advanced_config;
@@ -100,6 +103,8 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 							cachingEnabled: data?.cachingEnabled || false,
 							blockExploits: data?.blockExploits || false,
 							allowWebsocketUpgrade: data?.allowWebsocketUpgrade || false,
+							clientMaxBodySize: data?.clientMaxBodySize || 0,
+							proxyTimeout: data?.proxyTimeout || 0,
 							// Locations tab
 							locations: data?.locations || [],
 							// SSL tab
@@ -355,6 +360,62 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 																	</Field>
 																</span>
 															</label>
+														</div>
+														<div className="row mt-3">
+															<div className="col-md-6">
+																<Field name="clientMaxBodySize">
+																	{({ field }: any) => (
+																		<div className="mb-3">
+																			<label
+																				className="form-label"
+																				htmlFor="clientMaxBodySize"
+																			>
+																				<T id="host.max-body-size" />
+																			</label>
+																			<input
+																				id="clientMaxBodySize"
+																				type="number"
+																				min={0}
+																				max={102400}
+																				className="form-control"
+																				placeholder="2000"
+																				{...field}
+																				value={field.value || ""}
+																			/>
+																			<small className="form-hint">
+																				<T id="host.max-body-size.hint" />
+																			</small>
+																		</div>
+																	)}
+																</Field>
+															</div>
+															<div className="col-md-6">
+																<Field name="proxyTimeout">
+																	{({ field }: any) => (
+																		<div className="mb-3">
+																			<label
+																				className="form-label"
+																				htmlFor="proxyTimeout"
+																			>
+																				<T id="host.proxy-timeout" />
+																			</label>
+																			<input
+																				id="proxyTimeout"
+																				type="number"
+																				min={0}
+																				max={86400}
+																				className="form-control"
+																				placeholder="90"
+																				{...field}
+																				value={field.value || ""}
+																			/>
+																			<small className="form-hint">
+																				<T id="host.proxy-timeout.hint" />
+																			</small>
+																		</div>
+																	)}
+																</Field>
+															</div>
 														</div>
 													</div>
 												</div>

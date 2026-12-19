@@ -41,7 +41,7 @@ describe("certificate HTTP result keys", () => {
 		await testHttpCertificate(domains);
 		expect(fetchMock).toHaveBeenCalledWith("/api/nginx/certificates/test-http", {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: { "X-NPM-Client": "1", "Content-Type": "application/json" },
 			body: JSON.stringify({ domains }),
 			signal: undefined,
 		});
