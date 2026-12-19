@@ -117,7 +117,10 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 	}
 	await t.test("DNS issuance leaves hosts alone and bounds only the display name", async (t) => {
 		const domains = Array.from({ length: 30 }, (_, n) => `host-${n}.example.org`);
-		t.mock.method(cert, "requestLetsEncryptSslWithDnsChallenge", async () => {});
+		t.mock.method(cert, "requestLetsEncryptSslWithDnsChallenge", async ({ id }) => {
+			await assert.rejects(cert.renew(access, { id }), /already running/);
+			await assert.rejects(cert.delete(access, { id }), /already running/);
+		});
 		const issued = await cert.create(access, {
 			provider: "letsencrypt",
 			domain_names: [...domains],

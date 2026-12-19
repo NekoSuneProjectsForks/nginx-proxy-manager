@@ -5,7 +5,7 @@ import error from "./error.js";
 const active = new Set();
 export async function withRenewalLock(certificateId, run) {
 	const id = Number(certificateId);
-	if (active.has(id)) throw new error.ValidationError("Renewal or deletion already running for this certificate");
+	if (active.has(id)) throw new error.ValidationError("Certificate operation already running");
 	active.add(id);
 	try {
 		return await run();

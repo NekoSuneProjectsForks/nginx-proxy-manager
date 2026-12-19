@@ -301,7 +301,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [x] #2881 Serve real HTTP-01 tokens through the ACME webroot even with Force SSL
 - [x] Keep live hosts running during DNS issuance and restore HTTP host configs before the final reload on success or failure
 - [ ] #2011 SSL certificate error (32r, 148c), #3324 internal error on new cert (21r, 82c), #2713 (75c), #396 renew Internal Error (73c), #1816 "Renew now" internal error (40c), #3979 auto-renew Internal Error, #1856, #2267 all renewals fail
-- [x] #2048 Serialize Certbot and prevent overlapping operations on the same credential file
+- [x] #2048 Serialize Certbot and prevent overlapping issuance, renewal and deletion on the same certificate
 - [x] #4636, #2381 Use the bundled matching Cloudflare plugin without a runtime install
 - [ ] #4635, #3305, #3599, #4625, #3824 Verify provider-specific API and import failures against live services
 - [x] #5719, #5606, #4655 Preserve pinned Certbot, pyOpenSSL, cryptography and josepy versions during DNS plugin installs

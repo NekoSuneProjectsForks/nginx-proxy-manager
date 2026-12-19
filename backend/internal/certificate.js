@@ -362,28 +362,27 @@ const internalCertificate = {
 			data.nice_name = chars.length > 255 ? `${chars.slice(0, 252).join("")}...` : label;
 		}
 
-		// this command really should clean up and delete the cert if it can't fully succeed
 		const certificate = await certificateModel.query().insertAndFetch(data);
 
-		try {
-			if (certificate.provider === "letsencrypt") {
-				const user = await userModel.query().where("is_deleted", 0).andWhere("id", data.owner_user_id).first();
-				if (!user?.email) {
-					throw new error.ValidationError(
-						"A valid email address must be set on your user account to use Let's Encrypt",
-					);
-				}
-
-				if (certificate.meta?.dns_challenge) {
-					// DNS-01 never needs an HTTP challenge server or a change to live traffic.
-					await internalCertificate.requestLetsEncryptSslWithDnsChallenge(certificate, user.email);
-				} else {
-					await internalCertificate.issueHttpCertificate(certificate, user.email);
-				}
-
-				// At this point, the letsencrypt cert should exist on disk.
-				// Lets get the expiry date from the file and update the row silently
+		if (certificate.provider === "letsencrypt") {
+			// Until issuance finishes this new row has a placeholder expiry. An
+			// hourly scan must not try to renew it or compete for its DNS file.
+			return withRenewalLock(certificate.id, async () => {
 				try {
+					const user = await userModel.query().where("is_deleted", 0).andWhere("id", data.owner_user_id).first();
+					if (!user?.email) {
+						throw new error.ValidationError(
+							"A valid email address must be set on your user account to use Let's Encrypt",
+						);
+					}
+
+					if (certificate.meta?.dns_challenge) {
+						// DNS-01 never needs an HTTP challenge server or a change to live traffic.
+						await internalCertificate.requestLetsEncryptSslWithDnsChallenge(certificate, user.email);
+					} else {
+						await internalCertificate.issueHttpCertificate(certificate, user.email);
+					}
+
 					const certInfo = await internalCertificate.getCertificateInfoFromFile(
 						`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
 					);
@@ -394,24 +393,14 @@ const internalCertificate = {
 						})
 						.then(utils.omitRow(omissions()));
 
-					// Add cert data for audit log
-					savedRow.meta = _.assign({}, savedRow.meta, {
-						letsencrypt_certificate: certInfo,
-					});
-
+					savedRow.meta = _.assign({}, savedRow.meta, { letsencrypt_certificate: certInfo });
 					await internalCertificate.addCreatedAuditLog(access, certificate.id, savedRow);
-
 					return savedRow;
 				} catch (err) {
-					// Delete the certificate from the database if it was not created successfully
 					await certificateModel.query().deleteById(certificate.id);
 					throw err;
 				}
-			}
-		} catch (err) {
-			// Delete the certificate here. This is a hard delete, since it never existed properly
-			await certificateModel.query().deleteById(certificate.id);
-			throw err;
+			});
 		}
 
 		data.meta = _.assign({}, data.meta || {}, certificate.meta);
