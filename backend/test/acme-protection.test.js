@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+test("generated GeoIP rules exempt only HTTP-01 token paths and reuse the base loader", (t) => {
+	const cwd = fs.mkdtempSync(path.join(tmpdir(), "npm-geo-"));
+	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+	const script = new URL("../../docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/47-protection.sh", import.meta.url);
+	const source = fs.readFileSync(script, "utf8").replaceAll("/etc/nginx/", "./").replaceAll("/usr/lib/nginx/", "./");
+	// Run the prepare script in a disposable tree. Only its generated config is under test.
+	const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git/bin/bash.exe") : "bash";
+	execFileSync(bash, ["-s"], {
+		cwd,
+		env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+		input: `
+			set -e
+			log_info() { :; }
+			log_fatal() { exit 1; }
+			is_true() { echo 0; }
+			mkdir -p modules conf.d/include
+			touch modules/ngx_http_geoip2_module.{so,conf}
+			touch country.mmdb
+			NPM_GEOIP_DB="$PWD/country.mmdb"
+			NPM_GEOIP_ALLOW=GB
+			${source}
+		`,
+	});
+	const config = fs.readFileSync(path.join(cwd, "conf.d/include/protection-http.conf"), "utf8");
+	const pattern = config.match(/map \$uri \$npm_acme \{\s+~(\S+) 1;/)[1];
+	const acme = new RegExp(pattern);
+	assert.ok(acme.test("/.well-known/acme-challenge/real_token-12"));
+	assert.ok(!acme.test("/.well-known/acme-challenge/other/path"));
+	assert.ok(!acme.test("/.well-known/mta-sts.txt"));
+	assert.ok(config.includes('map "$npm_country_blocked:$npm_trusted:$npm_acme" $npm_geo_blocked'));
+	assert.ok(config.includes('"1:0:0" 1;'));
+	assert.equal(fs.existsSync(path.join(cwd, "modules/npm-geoip2.conf")), false);
+});

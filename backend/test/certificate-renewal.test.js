@@ -19,7 +19,11 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 				return { format: "module", shortCircuit: true, source: "export default () => undefined;" };
 			}
 			if (url === new URL("../models/now_helper.js", import.meta.url).href) {
-				return { format: "module", shortCircuit: true, source: "export default () => new Date().toISOString();" };
+				return {
+					format: "module",
+					shortCircuit: true,
+					source: "export default () => new Date().toISOString();",
+				};
 			}
 			return next(url, context);
 		},
@@ -33,7 +37,17 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 	await db.schema.createTable("certificate", (table) => {
 		table.increments("id");
 		table.integer("is_deleted").defaultTo(0);
-		for (const field of ["owner_user_id", "created_on", "nice_name", "provider", "domain_names", "meta", "expires_on", "modified_on"]) table.text(field);
+		for (const field of [
+			"owner_user_id",
+			"created_on",
+			"nice_name",
+			"provider",
+			"domain_names",
+			"meta",
+			"expires_on",
+			"modified_on",
+		])
+			table.text(field);
 	});
 	await up(db);
 	const row = {
@@ -53,9 +67,17 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 	const reload = t.mock.method(cert, "reloadAfterRenew", async () => true);
 	const log = t.mock.method(audit, "add", async () => {});
 	t.mock.method(cert, "getCertificateInfoFromFile", async () => ({ dates: { to: 2000000000 } }));
+	await t.test("HTTP issuance uses webroot and only the HTTP authenticator", async (t) => {
+		const run = t.mock.method(utils, "execFile", async () => "");
+		await cert.requestLetsEncryptSsl({ id: 1, domain_names: ["example.org"], meta: {} }, "admin@example.org");
+		const args = run.mock.calls[0].arguments[1];
+		assert.equal(args[args.indexOf("--preferred-challenges") + 1], "http");
+		assert.equal(args[args.indexOf("--authenticator") + 1], "webroot");
+	});
 	const before = await db("certificate").first();
 	await cert.renew(access, { id: 1 }, { dryRun: true });
 	assert.ok(calls[0].includes("--dry-run"));
+	assert.equal(calls[0][calls[0].indexOf("--preferred-challenges") + 1], "http");
 	assert.ok(!calls[0].includes("--force-renewal"));
 	assert.deepEqual(await db("certificate").first(), before);
 	assert.equal(reload.mock.callCount(), 0);
@@ -84,8 +106,13 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 		events.push("lookup");
 		return { total_count: 1, proxy_hosts: [{}], redirection_hosts: [], dead_hosts: [] };
 	});
-	for (const method of ["bulkDeleteConfigs", "generateLetsEncryptRequestConfig", "reload",
-		"deleteLetsEncryptRequestConfig", "bulkGenerateConfigs"]) {
+	for (const method of [
+		"bulkDeleteConfigs",
+		"generateLetsEncryptRequestConfig",
+		"reload",
+		"deleteLetsEncryptRequestConfig",
+		"bulkGenerateConfigs",
+	]) {
 		t.mock.method(nginx, method, async () => events.push(method));
 	}
 	await t.test("DNS issuance leaves hosts alone and bounds only the display name", async (t) => {
@@ -111,8 +138,14 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 			if (fail) await assert.rejects(issued, /challenge failed/);
 			else await issued;
 			assert.deepEqual(events, [
-				"lookup", "bulkDeleteConfigs", "generateLetsEncryptRequestConfig", "reload",
-				"request", "deleteLetsEncryptRequestConfig", "bulkGenerateConfigs", "reload",
+				"lookup",
+				"bulkDeleteConfigs",
+				"generateLetsEncryptRequestConfig",
+				"reload",
+				"request",
+				"deleteLetsEncryptRequestConfig",
+				"bulkGenerateConfigs",
+				"reload",
 			]);
 		});
 	}
@@ -130,7 +163,9 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 			dns_provider_credentials: credentials,
 			propagation_seconds: 123,
 		};
-		await db("certificate").where({ id: 1 }).update({ meta: JSON.stringify(meta) });
+		await db("certificate")
+			.where({ id: 1 })
+			.update({ meta: JSON.stringify(meta) });
 		fs.writeFileSync(file, "outdated");
 		t.mock.method(utils, "execFile", async (_, args) => {
 			assert.ok(args.includes("--dry-run"));
@@ -149,23 +184,39 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 		await db("certificate").where({ id: 1 }).update({ meta: row.meta });
 	});
 
-	await t.test("quick issuance keeps credentials out of host and audit storage, including old API reads", async () => {
-		const meta = { dns_provider: "cloudflare", dns_provider_credentials: randomUUID() };
-		for (const name of ["proxy_host", "redirection_host", "dead_host", "stream", "audit-log"]) {
-			const { default: Row } = await import(`../models/${name}.js`);
-			Row.knex(db);
-			const payload = name === "audit-log" ? { meta, certificate: { meta } } : meta;
-			const original = JSON.stringify(payload);
-			const stored = Row.fromJson({ meta: payload }).$toDatabaseJson();
-			const legacy = Row.fromDatabaseJson({ meta: original });
-			for (const value of [stored.meta, legacy.meta]) {
-				assert.ok(!JSON.stringify(value).includes(meta.dns_provider_credentials));
-				assert.ok(JSON.stringify(value).includes("cloudflare"));
+	await t.test(
+		"quick issuance keeps credentials out of host and audit storage, including old API reads",
+		async () => {
+			const meta = { dns_provider: "cloudflare", dns_provider_credentials: randomUUID() };
+			for (const name of ["proxy_host", "redirection_host", "dead_host", "stream", "audit-log"]) {
+				const { default: Row } = await import(`../models/${name}.js`);
+				Row.knex(db);
+				const payload = name === "audit-log" ? { meta, certificate: { meta } } : meta;
+				const original = JSON.stringify(payload);
+				const stored = Row.fromJson({ meta: payload }).$toDatabaseJson();
+				const legacy = Row.fromDatabaseJson({ meta: original });
+				for (const value of [stored.meta, legacy.meta]) {
+					assert.ok(!JSON.stringify(value).includes(meta.dns_provider_credentials));
+					assert.ok(JSON.stringify(value).includes("cloudflare"));
+				}
+				assert.equal(JSON.stringify(payload), original);
 			}
-			assert.equal(JSON.stringify(payload), original);
+		},
+	);
+
+	await t.test("broken renewal links and network failures give distinct actionable errors", async (t) => {
+		for (const [message, hint] of [
+			["expected /etc/letsencrypt/live/npm-1/cert.pem to be a symlink", /Restore .*letsencrypt/],
+			["Failed to establish a new connection: Network is unreachable", /outbound HTTPS/],
+			["No TXT record found", /propagation wait/],
+		]) {
+			const run = t.mock.method(utils, "execFile", async () => {
+				throw new error.CommandError(message, 1);
+			});
+			await assert.rejects(cert.renew(access, { id: 1 }, { dryRun: true }), hint);
+			run.mock.restore();
 		}
 	});
-
 	await t.test("all four host types block deletion, including disabled hosts", async () => {
 		for (const table of ["proxy_host", "redirection_host", "dead_host", "stream"]) {
 			await db.schema.createTable(table, (t) => {
@@ -207,7 +258,8 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 			Host.knex(db);
 			await db.schema.alterTable(type, (table) => {
 				for (const key of flags) table.integer(key).defaultTo(0);
-				for (const key of ["domain_names", "created_on", "modified_on", "meta", "advanced_config"]) table.text(key);
+				for (const key of ["domain_names", "created_on", "modified_on", "meta", "advanced_config"])
+					table.text(key);
 				table.integer("owner_user_id");
 			});
 			t.mock.method(hosts, "isHostnameTaken", async () => ({ is_taken: false }));

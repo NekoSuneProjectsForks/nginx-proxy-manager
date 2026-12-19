@@ -83,7 +83,7 @@ HTTP+="}\n"
 # Requests from trusted IPs get an empty key, which limit_req/limit_conn don't count
 HTTP+="map \$npm_trusted \$npm_limit_key {\n\t1 \"\";\n\tdefault \$binary_remote_addr;\n}\n"
 # Let's Encrypt HTTP-01 challenges must never be blocked, or renewals fail
-HTTP+="map \$request_uri \$npm_acme {\n\t~^/\\\\.well-known/acme-challenge/ 1;\n\tdefault 0;\n}\n"
+HTTP+="map \$uri \$npm_acme {\n\t~^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+\$ 1;\n\tdefault 0;\n}\n"
 ENABLED=0
 
 if [ -n "${NPM_BLOCKED_IPS:-}" ]; then

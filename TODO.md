@@ -306,12 +306,15 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #4635, #3305, #3599, #4625, #3824 Verify provider-specific API and import failures against live services
 - [x] #5719, #5606, #4655 Preserve pinned Certbot, pyOpenSSL, cryptography and josepy versions during DNS plugin installs
 - [ ] #2440, #2997, #4641, #4408, #5258 Check other plugin installation and network issues
-- [ ] #3925, #3624 `expected /etc/letsencrypt/live/npm-N/cert.pem to be a symlink` (broken renewal conf); #4511 deleting + re-adding wildcard errors
+- [x] #3925, #3624 Detect broken Certbot symlinks and document restoration without guessing archive versions
+- [ ] #4511 deleting + re-adding wildcard errors
 - [x] #3251, #5202 Exclude deletion during renewal, ignore deleted rows and handle failed revocation of expired certificates
 - [x] #3465, #4288, #4818 **Deleting a cert in use breaks all hosts** → block delete while in use
 - [x] #184, #2950, #516 Preserve Force SSL, HTTP/2 and HSTS on first create with a new certificate and clear them on detach across proxy, redirection and 404 hosts
 - [x] #1625, #4661 Keep ACME challenges on HTTP when Force SSL is active
-- [ ] #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
+- [x] #3944 Use HTTP only for webroot issuance and renewal
+- [x] #5698 Exempt HTTP-01 tokens from the generated GeoIP rules while keeping other paths protected
+- [ ] #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
 - [x] #3954 Distinguish container connectivity failures from incoming HTTP challenge failures
 - [ ] #4415, #5635, #3863 Investigate IPv6 routing with live ACME validation
 - [x] #4711 Pass explicit propagation seconds to Certbot on issuance, renewal and dry runs (including zero)

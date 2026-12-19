@@ -327,6 +327,37 @@ The API only accepts browser requests from the admin UI's own address. If you lo
 
 The admin UI keeps its login in an HttpOnly cookie, so scripts on the page can't read it. Scripts and tools that call the API with `Authorization: Bearer <token>` work as before.
 
+## Troubleshoot certificate renewals
+
+In **Certificates**, check **Last error** and **Next try** before retrying. Use
+**Test renewal (--dry-run)** to check a repair without changing the live certificate.
+It still performs real challenges. **Renew now** requests a live certificate.
+
+- **HTTP-01** requires inbound TCP port 80. Check every public A and AAAA record,
+  including any proxy in front of NPM. Force SSL and the built-in GeoIP rules
+  exempt HTTP-01 tokens. Check custom redirects, blocklists and external access
+  policies separately. DNS-01 is an option for sites that cannot expose port 80.
+- **DNS-01** uses a temporary credentials file. Its absence between runs is normal
+  for certificates with credentials in the database. For Cloudflare, check the
+  token's zone scope and any source IP filter. For a missing TXT record, check
+  the authoritative nameservers and propagation time. Do not paste tokens into
+  logs or support tickets.
+- **Network unreachable** during a connection to the ACME directory calls for
+  checking DNS and outbound HTTPS from inside the container. Opening another
+  inbound port will not fix that connection.
+- **Expected a symlink** usually follows a copy that dereferenced Certbot's links.
+  Back up the current files and database before making repairs. Inspect the
+  affected directory with `docker compose exec app ls -l /etc/letsencrypt/live/npm-27/`
+  (replace `27` with the certificate ID). Restore a consistent backup of
+  `/etc/letsencrypt` with NPM stopped, preserving the relative links from `live/`
+  to `archive/` and the matching `renewal/` configuration. Use a symlink-preserving
+  backup such as tar without `--dereference`. Do not guess archive numbers or
+  overwrite a working private key. If there is no good backup, issue a replacement
+  and switch the affected hosts before retiring the old certificate.
+
+After a live renewal, verify the expiry served by the public endpoint. Check
+`docker compose exec app nginx -t` and the logs if the old certificate is still served.
+
 ## Real visitor IP behind Cloudflare
 
 Behind Cloudflare's proxy (orange cloud), every request comes from a Cloudflare IP, so logs, access lists and rate limits see Cloudflare instead of the visitor. Tell nginx to read Cloudflare's header:
