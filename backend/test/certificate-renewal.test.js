@@ -198,4 +198,33 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 		await assert.rejects(cert.renew(access, { id: 1 }), error.ItemNotFoundError);
 		assert.equal(run.mock.callCount(), 1);
 	});
+
+	for (const type of ["proxy_host", "redirection_host", "dead_host"]) {
+		await t.test(`${type} preserves SSL toggles on quick creation and clears them on detach`, async (t) => {
+			const { default: Host } = await import(`../models/${type}.js`);
+			const { default: service } = await import(`../internal/${type.replace("_", "-")}.js`);
+			const flags = ["ssl_forced", "http2_support", "hsts_enabled", "hsts_subdomains"];
+			Host.knex(db);
+			await db.schema.alterTable(type, (table) => {
+				for (const key of flags) table.integer(key).defaultTo(0);
+				for (const key of ["domain_names", "created_on", "modified_on", "meta", "advanced_config"]) table.text(key);
+				table.integer("owner_user_id");
+			});
+			t.mock.method(hosts, "isHostnameTaken", async () => ({ is_taken: false }));
+			t.mock.method(nginx, "configure", async () => ({}));
+			t.mock.method(service, "get", async (_, { id }) => Host.query().findById(id));
+			const issue = t.mock.method(cert, "createQuickCertificate", async () => ({ id: 2 }));
+			const created = await service.create(access, {
+				domain_names: ["example.org"],
+				certificate_id: "new",
+				...Object.fromEntries(flags.map((key) => [key, true])),
+			});
+			assert.equal(created.certificate_id, 2);
+			for (const key of flags) assert.equal(created[key], true, key);
+			await service.update(access, { id: created.id, certificate_id: 0 });
+			const detached = await Host.query().findById(created.id);
+			for (const key of flags) assert.equal(detached[key], false, key);
+			assert.equal(issue.mock.callCount(), 1);
+		});
+	}
 });

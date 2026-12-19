@@ -176,8 +176,14 @@ const internalDeadHost = {
 
 		thisData = internalHost.cleanSslHstsData(thisData, row);
 
-		// do the row update
-		await deadHostModel.query().where({ id: data.id }).patch(data);
+		// Persist the normalized flags even when a partial update only detaches the certificate.
+		await deadHostModel.query().where({ id: data.id }).patch({
+			...data,
+			ssl_forced: thisData.ssl_forced,
+			http2_support: thisData.http2_support,
+			hsts_enabled: thisData.hsts_enabled,
+			hsts_subdomains: thisData.hsts_subdomains,
+		});
 
 		// Add to audit log
 		await internalAuditLog.add(access, {

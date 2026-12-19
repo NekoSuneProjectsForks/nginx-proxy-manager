@@ -309,7 +309,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #3925, #3624 `expected /etc/letsencrypt/live/npm-N/cert.pem to be a symlink` (broken renewal conf); #4511 deleting + re-adding wildcard errors
 - [x] #3251, #5202 Exclude deletion during renewal, ignore deleted rows and handle failed revocation of expired certificates
 - [x] #3465, #4288, #4818 **Deleting a cert in use breaks all hosts** → block delete while in use
-- [ ] #184, #2950, #516 **SSL options (Force SSL, HTTP/2, HSTS) not saved on first create**
+- [x] #184, #2950, #516 Preserve Force SSL, HTTP/2 and HSTS on first create with a new certificate and clear them on detach across proxy, redirection and 404 hosts
 - [x] #1625, #4661 Keep ACME challenges on HTTP when Force SSL is active
 - [ ] #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
 - [x] #3954 Distinguish container connectivity failures from incoming HTTP challenge failures
