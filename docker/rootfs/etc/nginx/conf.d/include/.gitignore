@@ -3,3 +3,9 @@ admin-allow.conf
 real-ip-header.conf
 protection-http.conf
 protection-server.conf
+geoip-http.conf
+geoip-headers.conf
+proxy-protocol-http.conf
+proxy-protocol-https.conf
+proxy-protocol-server.conf
+blocklist-geo.conf

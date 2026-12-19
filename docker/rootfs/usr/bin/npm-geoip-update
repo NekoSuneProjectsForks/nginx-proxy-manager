@@ -1,0 +1,144 @@
+#!/bin/bash
+# Downloads MaxMind GeoIP databases with your own MaxMind account into /data/geoip.
+# Runs at container start (with --if-missing) and from the backend every 12 hours.
+#
+#   NPM_MAXMIND_ACCOUNT_ID         your MaxMind account ID (number)
+#   NPM_MAXMIND_LICENSE_KEY        a license key from your MaxMind account
+#                                  (or NPM_MAXMIND_LICENSE_KEY__FILE: path to a file holding it)
+#   NPM_MAXMIND_EDITIONS           comma separated, default "GeoLite2-Country,GeoLite2-ASN".
+#                                  Also: GeoLite2-City, and GeoIP2-Country / GeoIP2-City with a paid account
+#
+# The license key is never put on a command line (it goes to curl through a private config
+# file) and never printed. A database is only downloaded again when MaxMind's copy is newer
+# (checked with a HEAD request, which doesn't use up the daily download limit).
+# Each file is checked against MaxMind's SHA-256 and replaced atomically, so nginx never reads
+# a half-written database; the geoip2 module reloads it within the hour.
+set -euo pipefail
+
+GEOIP_DIR="${NPM_GEOIP_DIR:-/data/geoip}"
+MAXMIND_URL="${NPM_MAXMIND_URL:-https://download.maxmind.com/geoip/databases}"
+ALLOWED_EDITIONS=" GeoLite2-Country GeoLite2-City GeoLite2-ASN GeoIP2-Country GeoIP2-City "
+
+only_missing=false
+if [ "${1:-}" = "--if-missing" ]; then
+	only_missing=true
+fi
+
+account="${NPM_MAXMIND_ACCOUNT_ID:-}"
+key="${NPM_MAXMIND_LICENSE_KEY:-}"
+if [ -z "$key" ] && [ -n "${NPM_MAXMIND_LICENSE_KEY__FILE:-}" ]; then
+	if [ ! -r "$NPM_MAXMIND_LICENSE_KEY__FILE" ]; then
+		echo "Cannot read NPM_MAXMIND_LICENSE_KEY__FILE" >&2
+		exit 2
+	fi
+	key="$(tr -d '[:space:]' < "$NPM_MAXMIND_LICENSE_KEY__FILE")"
+fi
+if [ -z "$account" ] && [ -z "$key" ]; then
+	echo "MaxMind account not configured, nothing to download"
+	exit 0
+fi
+if ! [[ "$account" =~ ^[0-9]{1,12}$ ]]; then
+	echo "NPM_MAXMIND_ACCOUNT_ID must be your numeric MaxMind account ID" >&2
+	exit 2
+fi
+if ! [[ "$key" =~ ^[A-Za-z0-9_]{6,128}$ ]]; then
+	echo "NPM_MAXMIND_LICENSE_KEY is missing or not a MaxMind license key" >&2
+	exit 2
+fi
+
+editions=()
+IFS=',' read -ra _editions <<< "${NPM_MAXMIND_EDITIONS:-GeoLite2-Country,GeoLite2-ASN}"
+for edition in "${_editions[@]}"; do
+	edition="$(echo "$edition" | tr -d '[:space:]')"
+	[ -n "$edition" ] || continue
+	if [[ "$ALLOWED_EDITIONS" != *" $edition "* ]]; then
+		echo "NPM_MAXMIND_EDITIONS: unsupported edition '${edition}' (use${ALLOWED_EDITIONS% })" >&2
+		exit 2
+	fi
+	editions+=("$edition")
+done
+if [ "${#editions[@]}" = 0 ]; then
+	echo "NPM_MAXMIND_EDITIONS is empty" >&2
+	exit 2
+fi
+
+mkdir -p "$GEOIP_DIR"
+# One run at a time (startup and the backend timer can overlap)
+exec 9>"$GEOIP_DIR/.update.lock"
+flock -w 600 9
+
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+umask 077
+printf 'user = "%s:%s"\n' "$account" "$key" > "$work/curlrc"
+umask 022
+
+# Last-Modified of MaxMind's current copy, empty if unknown
+remote_modified() {
+	curl -fsSIL -K "$work/curlrc" --max-time 60 "$1" 2>/dev/null \
+		| awk 'tolower($1) == "last-modified:" { sub(/^[^:]*:[ \t]*/, ""); value = $0 } END { print value }' \
+		| tr -d '\r' || true
+}
+
+update_edition() {
+	local edition="$1" target="$GEOIP_DIR/$1.mmdb" stamp="$GEOIP_DIR/.$1.last-modified"
+	local url="${MAXMIND_URL}/${edition}/download?suffix=tar.gz"
+	local modified expected actual mmdb
+
+	if [ "$only_missing" = true ] && [ -s "$target" ]; then
+		echo "${edition}: present"
+		return 0
+	fi
+	modified="$(remote_modified "$url")"
+	if [ -s "$target" ] && [ -n "$modified" ] && [ "$modified" = "$(cat "$stamp" 2>/dev/null || true)" ]; then
+		echo "${edition}: up to date (${modified})"
+		return 0
+	fi
+
+	echo "${edition}: downloading"
+	curl -fsSL -K "$work/curlrc" --retry 3 --max-time 600 -o "$work/$edition.tar.gz" "$url" || {
+		echo "${edition}: download failed (check the account ID, license key and edition)" >&2
+		return 1
+	}
+	curl -fsSL -K "$work/curlrc" --retry 3 --max-time 60 -o "$work/$edition.sha256" "${url}.sha256" || {
+		echo "${edition}: checksum download failed" >&2
+		return 1
+	}
+	expected="$(awk '{ print $1; exit }' "$work/$edition.sha256")"
+	actual="$(sha256sum "$work/$edition.tar.gz" | awk '{ print $1 }')"
+	if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$expected" != "$actual" ]; then
+		echo "${edition}: checksum mismatch, keeping the current file" >&2
+		return 1
+	fi
+
+	mkdir -p "$work/$edition"
+	tar -xzf "$work/$edition.tar.gz" -C "$work/$edition" || {
+		echo "${edition}: archive could not be unpacked" >&2
+		return 1
+	}
+	mmdb="$(find "$work/$edition" -type f -name "${edition}.mmdb" | head -n 1)"
+	# Every MaxMind DB ends with a metadata section that starts with this marker
+	if [ -z "$mmdb" ] || ! LC_ALL=C grep -aq 'MaxMind.com' "$mmdb"; then
+		echo "${edition}: archive has no valid ${edition}.mmdb" >&2
+		return 1
+	fi
+
+	# set -e doesn't apply inside a function called with ||, so check each step
+	install -m 644 "$mmdb" "$target.new" && mv -f "$target.new" "$target" || {
+		echo "${edition}: could not write ${target}" >&2
+		return 1
+	}
+	printf '%s\n' "$modified" > "$stamp" || true
+	echo "${edition}: updated${modified:+ (${modified})}"
+}
+
+failed=0
+for edition in "${editions[@]}"; do
+	update_edition "$edition" || failed=1
+done
+
+# At container start this runs as root; the backend (PUID) updates the files later
+if [ "$(id -u)" = 0 ] && [ -n "${PUID:-}" ]; then
+	chown -R "${PUID}:${PGID:-$PUID}" "$GEOIP_DIR"
+fi
+exit "$failed"

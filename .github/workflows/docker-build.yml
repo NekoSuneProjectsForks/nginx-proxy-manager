@@ -15,10 +15,9 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  # PRs can validate against upstream while the forked base image is being prepared.
-  # Pushes and manual/repository-dispatch builds use our published GHCR base by default.
-  # Override with the NPM_BASE_IMAGE repository variable when testing another base.
-  BASE_IMAGE: ${{ vars.NPM_BASE_IMAGE || (github.event_name == 'pull_request' && 'nginxproxymanager/nginx-full:certbot-node' || 'ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node') }}
+  # Every build uses our published GHCR base (public, ModSecurity/CRS included), so PRs test the
+  # image that ships. Override with the NPM_BASE_IMAGE repository variable to test another base.
+  BASE_IMAGE: ${{ vars.NPM_BASE_IMAGE || 'ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node' }}
 
 permissions:
   contents: read
@@ -251,14 +250,14 @@ jobs:
           path: /tmp/digests/*
           retention-days: 1
 
-      # Vulnerability scan (amd64 only; rebuilt from the cache, not pushed)
-      - name: Load image for scanning
-        if: matrix.platform == 'linux/amd64'
+      # Rebuilt from the cache and loaded locally (not pushed): runtime test on both
+      # architectures, vulnerability scan on amd64
+      - name: Load image for testing
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
           tags: npm-scan:latest
           build-args: |
@@ -267,6 +266,10 @@ jobs:
             BUILD_COMMIT=${{ needs.frontend.outputs.commit }}
             BUILD_DATE=${{ needs.frontend.outputs.date }}
           cache-from: type=gha,scope=${{ steps.plat.outputs.pair }}
+
+      # Starts the real container: protection env vars, GeoIP, limits, autoban and the WAF
+      - name: Protection and WAF runtime test
+        run: bash scripts/ci/protection-smoke.sh npm-scan:latest
 
       - name: Trivy scan
         if: matrix.platform == 'linux/amd64'

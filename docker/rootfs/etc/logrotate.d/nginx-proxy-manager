@@ -35,3 +35,25 @@
     compress
     copytruncate
 }
+
+# NPM_WAF audit log. ModSecurity keeps the file open (nginx's USR1 doesn't reopen it), so truncate in place.
+/data/logs/modsecurity_audit.log {
+    su npm npm
+    size 20M
+    rotate 5
+    missingok
+    notifempty
+    compress
+    copytruncate
+}
+
+# NPM_AUTOBAN ban log, appended to by nginx workers
+/data/logs/autoban.log {
+    su npm npm
+    size 10M
+    rotate 5
+    missingok
+    notifempty
+    compress
+    copytruncate
+}
