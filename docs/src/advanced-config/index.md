@@ -415,6 +415,12 @@ These apply to every proxy, redirection and 404 host. Nothing changes unless you
       # NPM_GEOIP_ALLOW: 'GB,US'
 ```
 
+### Trust only your proxy servers
+
+Set `NPM_TRUSTED_PROXIES: none` if clients connect directly. Nginx then uses the connection address for access lists, GeoIP and limits. Behind a reverse proxy, set a comma-separated list such as `192.0.2.10,2001:db8::/48` and set `NPM_REAL_IP_HEADER` to the header the proxy overwrites. Include every trusted hop needed for recursive lookup. All-network prefixes are rejected. Do not put proxy networks in `NPM_TRUSTED_IPS`, which exempts visitors from protection.
+
+Leaving `NPM_TRUSTED_PROXIES` unset preserves the existing private IPv4 and generated CDN ranges. With Cloudflare, restrict origin traffic to Cloudflare and use `CF-Connecting-IP`. Check the client address in the access log before enabling limits or country filtering.
+
 ### Block Japan on selected names
 
 Mount a current GeoLite2 Country file read-only and recreate the app container. This example applies the same block to one hostname and all subdomains of another domain.

@@ -29,6 +29,7 @@ Most important items from every section below, ranked by impact (security → th
 13. [x] Use bundled Cloudflare when available and pin Certbot dependencies to the installed base during plugin installs
 14. [x] Back off and alert on renewal failures. Show persisted renewal status, Renew now and Test renewal on Certificates
 15. [x] Real visitor IP behind Cloudflare: `NPM_REAL_IP_HEADER=CF-Connecting-IP`
+- [x] Allow direct-only mode or an explicit list of trusted proxy addresses for HTTP visitor IPs
 
 ### P4: Your port forwarding (Streams) problem
 16. [x] Stream ports validated: 80/443/admin/3000 and same-protocol duplicates refused

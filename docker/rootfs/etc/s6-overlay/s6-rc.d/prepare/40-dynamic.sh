@@ -15,11 +15,8 @@ if [ "$(is_true "${DISABLE_RESOLVER:-}")" = '0' ]; then
 	fi
 fi
 
-# Header nginx reads the real visitor IP from, for requests from trusted proxies
-# (private ranges and the Cloudflare/CloudFront ranges in ip_ranges.conf).
-REAL_IP_HEADER="${NPM_REAL_IP_HEADER:-X-Real-IP}"
-if ! [[ "$REAL_IP_HEADER" =~ ^[A-Za-z0-9-]+$ ]]; then
-	log_fatal "NPM_REAL_IP_HEADER must be a header name like CF-Connecting-IP or X-Forwarded-For"
-fi
-echo "real_ip_header ${REAL_IP_HEADER};" > /etc/nginx/conf.d/include/real-ip-header.conf
-log_info "Real visitor IP read from: ${REAL_IP_HEADER}"
+# Apply the trust list before enabling the selected header.
+node --input-type=module -e '
+	import { realIpConfig } from "/app/lib/real-ip.js";
+	process.stdout.write(realIpConfig(process.env));
+' > /etc/nginx/conf.d/include/real-ip-header.conf

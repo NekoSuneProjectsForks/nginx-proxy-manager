@@ -29,7 +29,7 @@ server {
 CONF
 docker run -d --pull=never --name "$name" --network none \
 	-v "$dir/data:/data" -v /etc/letsencrypt -v "$dir/country.mmdb:/country.mmdb:ro" \
-	-e IP_RANGES_FETCH_ENABLED=false -e DISABLE_IPV6=true \
+	-e NPM_TRUSTED_PROXIES=none -e IP_RANGES_FETCH_ENABLED=false -e DISABLE_IPV6=true \
 	-e NPM_GEOIP_DB=/country.mmdb -e NPM_GEOIP_BLOCK=JP -e 'NPM_GEOIP_HOSTS=shop.example.com,*.private.example.org' \
 	-e NPM_RATE_LIMIT=1 -e NPM_RATE_LIMIT_BURST=1 -e NPM_CONN_LIMIT=10 -e NPM_AUTOBAN=true -e NPM_AUTOBAN_THRESHOLD=2 "$1"
 docker exec "$name" curl -fsS --retry 60 --retry-all-errors --retry-delay 1 http://127.0.0.1:81/api/ | grep -q '"OK"'
