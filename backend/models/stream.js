@@ -1,5 +1,6 @@
 import { Model } from "objection";
 import db from "../db.js";
+import CredentialSafeModel from "./credential-safe.js";
 import { castJsonIfNeed, convertBoolFieldsToInt, convertIntFieldsToBool } from "../lib/helpers.js";
 import AccessList from "./access_list.js";
 import Certificate from "./certificate.js";
@@ -10,7 +11,7 @@ Model.knex(db());
 
 const boolFields = ["is_deleted", "enabled", "tcp_forwarding", "udp_forwarding"];
 
-class Stream extends Model {
+class Stream extends CredentialSafeModel {
 	$beforeInsert() {
 		this.created_on = now();
 		this.modified_on = now();

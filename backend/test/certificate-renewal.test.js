@@ -148,4 +148,21 @@ test("renewal only updates live dates and reloads after a real success", async (
 		assert.ok(!fs.existsSync(file));
 		await db("certificate").where({ id: 1 }).update({ meta: row.meta });
 	});
+
+	await t.test("quick issuance keeps credentials out of host and audit storage, including old API reads", async () => {
+		const meta = { dns_provider: "cloudflare", dns_provider_credentials: randomUUID() };
+		for (const name of ["proxy_host", "redirection_host", "dead_host", "stream", "audit-log"]) {
+			const { default: Row } = await import(`../models/${name}.js`);
+			Row.knex(db);
+			const payload = name === "audit-log" ? { meta, certificate: { meta } } : meta;
+			const original = JSON.stringify(payload);
+			const stored = Row.fromJson({ meta: payload }).$toDatabaseJson();
+			const legacy = Row.fromDatabaseJson({ meta: original });
+			for (const value of [stored.meta, legacy.meta]) {
+				assert.ok(!JSON.stringify(value).includes(meta.dns_provider_credentials));
+				assert.ok(JSON.stringify(value).includes("cloudflare"));
+			}
+			assert.equal(JSON.stringify(payload), original);
+		}
+	});
 });

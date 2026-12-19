@@ -3,12 +3,13 @@
 
 import { Model } from "objection";
 import db from "../db.js";
+import CredentialSafeModel from "./credential-safe.js";
 import now from "./now_helper.js";
 import User from "./user.js";
 
 Model.knex(db());
 
-class AuditLog extends Model {
+class AuditLog extends CredentialSafeModel {
 	$beforeInsert() {
 		this.created_on = now();
 		this.modified_on = now();

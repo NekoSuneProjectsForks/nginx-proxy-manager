@@ -315,6 +315,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #4415, #5635, #3863 Investigate IPv6 routing with live ACME validation
 - [x] #4711 Pass explicit propagation seconds to Certbot on issuance, renewal and dry runs (including zero)
 - [x] #3968 Refresh credentials inside the Certbot queue and preserve legacy file-only credentials
+- [x] Filter duplicate DNS credentials from host and audit metadata on read and write. Keep the original on the certificate for renewal.
 - [ ] #4450, #5655 Reusable credential references and a saved-credentials indicator without exposing secrets
 - [x] #2054, #6089 Bound generated `nice_name` to 255 characters while retaining every domain
 - [ ] #5704 Saving before cert list loads issues duplicate certs; #4370, #5113, #4416 cert shown "Inactive" when used on redirection hosts; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
