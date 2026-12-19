@@ -513,8 +513,14 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 ### Automatic banning
 - [ ] **CrowdSec** integration (nginx Lua bouncer + CrowdSec agent reading `/data/logs/*`): shared blocklists plus auto-bans for scanners, brute force and floods
 - [x] Simple built-in option without CrowdSec: Lua `lua_shared_dict` ban list for IPs that keep hitting limits, ban time configurable (`NPM_AUTOBAN`; one exploit probe bans with `NPM_BLOCK_SCANNERS`)
-- [ ] Fail2ban-friendly log format option, and docs for running fail2ban on the host
-- [ ] Banned IP list page in the UI with unban button
+- [ ] Fail2ban-friendly log format option, and docs for running fail2ban on the host (bans are in /data/logs/autoban.log now)
+- [ ] Banned IP list page in the UI with unban button (the data is there: `npm-protect bans` / `unban` over the local socket)
+- [x] IPv6 limits and bans per /64, not per address
+- [x] Bans survive restarts (/data/nginx/autoban), repeat offenders 1h → 1 day → 1 week (`NPM_AUTOBAN_MAX_TIME`), ban log
+- [x] `npm-protect bans|unban|status` command
+- [x] Known-bad IP blocklists without an account: `NPM_BLOCKLISTS=spamhaus,firehol,https://...`, refreshed by the backend, private/Tailscale ranges never blocked
+- [ ] Auto "under attack" mode, ban-wave alerts to the webhook, verified Googlebot/Bingbot skip the challenge
+- [ ] Stream (TCP/UDP) protection: blocked IPs, blocklists, bans, country blocking, per-IP connection limits
 
 ### Exploit / attack filtering (WAF)
 - [x] **ModSecurity + OWASP Core Rule Set**: Off / Detect only / Block, paranoia level 1–4, scoped by host name with `NPM_WAF_HOSTS` (env vars; a per-host UI field is part of the Protection tab above)

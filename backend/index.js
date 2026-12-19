@@ -2,6 +2,7 @@
 
 import app from "./app.js";
 import internalCertificate from "./internal/certificate.js";
+import internalBlocklists from "./internal/blocklists.js";
 import internalGeoip from "./internal/geoip.js";
 import internalIpRanges from "./internal/ip_ranges.js";
 import { global as logger } from "./logger.js";
@@ -28,6 +29,7 @@ async function appStart() {
 		.then(() => {
 			internalCertificate.initTimer();
 			internalGeoip.initTimer();
+			internalBlocklists.initTimer();
 			if (IP_RANGES_FETCH_ENABLED) {
 				internalIpRanges.initTimer();
 			}

@@ -456,6 +456,8 @@ These apply to every proxy, redirection and 404 host. Nothing changes unless you
       NPM_TRUSTED_IPS: '192.168.1.0/24'
       # Always refused (connection closed with no answer)
       NPM_BLOCKED_IPS: '203.0.113.7,198.51.100.0/24'
+      # Known-bad networks from free lists, kept up to date (see below)
+      NPM_BLOCKLISTS: 'spamhaus,firehol'
       # Country blocking needs a free MaxMind GeoLite2-Country database file
       NPM_GEOIP_DB: '/data/geoip/GeoLite2-Country.mmdb'
       NPM_GEOIP_BLOCK: 'CN,RU'
@@ -539,12 +541,50 @@ A request is denied when either its country or its network is blocked. The excep
 ```yml
     environment:
       NPM_AUTOBAN: 'true'
-      NPM_AUTOBAN_THRESHOLD: '30'   # error answers (400/401/403/404/405/429/444)...
-      NPM_AUTOBAN_WINDOW: '60'      # ...within this many seconds...
-      NPM_AUTOBAN_TIME: '3600'      # ...ban the IP for this long
+      NPM_AUTOBAN_THRESHOLD: '30'     # error answers (400/401/403/404/405/429/444)...
+      NPM_AUTOBAN_WINDOW: '60'        # ...within this many seconds...
+      NPM_AUTOBAN_TIME: '3600'        # ...ban the IP for this long (the first time)
+      NPM_AUTOBAN_MAX_TIME: '604800'  # longest ban for repeat offenders (default a week)
 ```
 
-Scanners probing for `/wp-login.php`, `/.env` and the like, brute-force attempts and IPs that keep hitting the rate limit get refused (connection closed) for the ban time. Bans show in the nginx error log as `[npm-autoban]`. `NPM_TRUSTED_IPS` are never banned. Bans are kept in memory, so a restart clears them.
+Scanners probing for `/wp-login.php`, `/.env` and the like, brute-force attempts and IPs that keep hitting the rate limit get refused (connection closed) for the ban time. `NPM_TRUSTED_IPS` are never banned.
+
+- **Repeat offenders** get longer bans. The second ban within 30 days lasts 24 times `NPM_AUTOBAN_TIME`, and the third and later bans 168 times, up to `NPM_AUTOBAN_MAX_TIME`. With the defaults that's 1 hour, then 1 day, then 1 week. Set `NPM_AUTOBAN_MAX_TIME` to the same value as `NPM_AUTOBAN_TIME` to keep every ban the same length.
+- **IPv6** visitors are limited and banned per /64 network. Every home and server connection gets at least a /64 (18 quintillion addresses), so per-address limits and bans are easy to dodge. Rate limits (`NPM_RATE_LIMIT`, `NPM_CONN_LIMIT`, `NPM_LOGIN_RATE_LIMIT`) count the whole /64 as one visitor too.
+- **Bans survive restarts and upgrades.** They are saved every 10 seconds in `/data/nginx/autoban/`.
+- **Every ban** is written to `/data/logs/autoban.log` with the address, length and reason, and to the nginx error log as `[npm-autoban]`.
+
+To see or lift bans:
+
+```bash
+docker exec npm npm-protect bans                 # client, seconds left, number of bans
+docker exec npm npm-protect unban 203.0.113.7    # IPv6: any address lifts its whole /64
+docker exec npm npm-protect status
+```
+
+`unban` also forgets the address's ban history, so its next ban starts at the shortest length again. If you lock yourself out, add your address to `NPM_TRUSTED_IPS` as well.
+
+### Known-bad IP blocklists
+
+```yml
+    environment:
+      NPM_BLOCKLISTS: 'spamhaus,firehol'   # and/or https:// URLs of your own lists
+      NPM_BLOCKLISTS_INTERVAL: '6'         # hours between downloads, 1-168 (default 6)
+```
+
+These networks are refused (connection closed) on every host, the same as `NPM_BLOCKED_IPS`, before they try anything:
+
+| Name | List |
+| --- | --- |
+| `spamhaus` | [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/): networks run by spammers and cybercriminals, IPv4 and IPv6 |
+| `firehol` | [FireHOL level 1](https://iplists.firehol.org/?ipset=firehol_level1): Spamhaus DROP, DShield's top attackers, Feodo botnet controllers and unrouted address space |
+| `https://...` | Your own list: one IP or CIDR range per line, `#` or `;` comments |
+
+- **Free, no account.** The backend downloads the lists shortly after start and then every `NPM_BLOCKLISTS_INTERVAL` hours. It reloads nginx only when something changed.
+- **Saved copies.** Copies are kept in `/data/blocklists`, so a restart without internet still blocks. A list that fails to download keeps its last good copy.
+- **Your own networks are never blocked.** Private, Docker, Tailscale (`100.64.0.0/10`), loopback, link-local and other special-use ranges are removed from every list. FireHOL level 1 lists unrouted space such as `10.0.0.0/8`, which would otherwise lock out your LAN. `NPM_TRUSTED_IPS` are never blocked either.
+- **Bad settings stop startup.** An unknown list name, or a URL that isn't `https://`, stops the container with a message.
+- **Checking a block.** These lists are maintained by others and occasionally include a shared hosting or VPN address. If a visitor reports being blocked, look for their address in `/data/blocklists/*.txt`, and add it to `NPM_TRUSTED_IPS` if needed.
 
 ### Block vulnerability scanners and exploit probes
 

@@ -117,6 +117,7 @@ const setup = createLogger("Setup    ");
 const ipRanges = createLogger("IP Ranges");
 const remoteVersion = createLogger("Remote Version");
 const geoip = createLogger("GeoIP    ");
+const blocklists = createLogger("Blocklist");
 
 const debug = (logger, ...args) => {
 	if (isDebugMode()) {
@@ -138,4 +139,5 @@ export {
 	ipRanges,
 	remoteVersion,
 	geoip,
+	blocklists,
 };

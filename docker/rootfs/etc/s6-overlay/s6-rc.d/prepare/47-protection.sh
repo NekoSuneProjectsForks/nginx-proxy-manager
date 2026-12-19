@@ -18,6 +18,9 @@ set -e
 #                            NPM_AUTOBAN one probe bans the IP straight away
 #   NPM_TRUSTED_IPS          IPs/CIDRs never limited or blocked (your LAN, monitoring), comma separated
 #   NPM_BLOCKED_IPS          IPs/CIDRs that are always refused, comma separated
+#   NPM_BLOCKLISTS           known-bad address lists, refused like NPM_BLOCKED_IPS: "spamhaus", "firehol"
+#                            and/or https:// URLs of plain IP lists. Downloaded by the backend every
+#                            NPM_BLOCKLISTS_INTERVAL hours (default 6) into /data/blocklists
 #   NPM_GEOIP_BLOCK          country codes to refuse, e.g. "CN,RU"      (needs a country database)
 #   NPM_GEOIP_ALLOW          only these countries get in, e.g. "GB,US"  (needs a country database; wins over BLOCK)
 #   NPM_GEOIP_BLOCK_ASN      networks (AS numbers) to refuse, e.g. "14061,16509" (needs GeoLite2-ASN)
@@ -26,7 +29,13 @@ set -e
 #   NPM_AUTOBAN              "true": ban IPs that get too many error answers (404 scans, 403, 429, ...)
 #   NPM_AUTOBAN_THRESHOLD    error answers allowed per window before a ban (default 30)
 #   NPM_AUTOBAN_WINDOW       window in seconds (default 60)
-#   NPM_AUTOBAN_TIME         ban length in seconds (default 3600)
+#   NPM_AUTOBAN_TIME         first ban length in seconds (default 3600); repeat offenders get 24x, then 168x
+#   NPM_AUTOBAN_MAX_TIME     longest ban in seconds (default 604800, a week)
+#                            Bans survive restarts (/data/nginx/autoban) and are logged to
+#                            /data/logs/autoban.log. List or lift them with `npm-protect`.
+#
+# IPv6 visitors are limited and banned per /64 network: one home or server connection gets a
+# whole /64, so per-address limits are trivial to dodge.
 #   NPM_BOT_CHALLENGE        "all", or comma separated domains ("*.example.com" allowed): visitors
 #                            solve a JavaScript proof-of-work once a day before reaching the site
 #   NPM_BOT_CHALLENGE_DIFFICULTY  leading zero hex digits to find, 3-6 (default 4, ~1s on a phone)
@@ -47,9 +56,10 @@ SERVER_FILE="/etc/nginx/conf.d/include/protection-server.conf"
 LUA_CONF_FILE="/etc/nginx/lua/npm_protect_conf.lua"
 WAF_MODULE_FILE="/etc/nginx/modules/npm-modsecurity.conf"
 WAF_RULES_FILE="/etc/nginx/modsec/npm-waf.conf"
+rm -f /etc/nginx/conf.d/include/blocklist-geo.conf
 rm -f "$HTTP_FILE" "$SERVER_FILE" "$LUA_CONF_FILE" "$WAF_MODULE_FILE" "$WAF_RULES_FILE"
 
-if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_HOSTS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_BLOCK_ASN:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_LOGIN_RATE_LIMIT:-}${NPM_CLIENT_TIMEOUT:-}${NPM_BLOCK_SCANNERS:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}${NPM_WAF:-}${NPM_WAF_PARANOIA:-}${NPM_WAF_HOSTS:-}" ]]; then
+if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_BLOCKLISTS:-}${NPM_GEOIP_HOSTS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_BLOCK_ASN:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_LOGIN_RATE_LIMIT:-}${NPM_CLIENT_TIMEOUT:-}${NPM_BLOCK_SCANNERS:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}${NPM_WAF:-}${NPM_WAF_PARANOIA:-}${NPM_WAF_HOSTS:-}" ]]; then
 	return 0
 fi
 log_info 'Protection settings ...'
@@ -131,23 +141,39 @@ while read -r ip; do [ -n "$ip" ] && HTTP+="\t${ip} 1;\n"; done <<< "$validated_
 HTTP+="}\n"
 # Let's Encrypt HTTP-01 challenges must never be blocked, or renewals fail
 HTTP+="map \$uri \$npm_acme {\n\t~^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+\$ 1;\n\tdefault 0;\n}\n"
+# The client for limits: the IPv4 address, or the first 8 bytes (the /64) of an IPv6 address
+HTTP+="map \$binary_remote_addr \$npm_client_net {\n\t\"~(?s)^(?<npm_net64>.{8}).{8}\$\" \$npm_net64;\n\tdefault \$binary_remote_addr;\n}\n"
 # Requests from trusted IPs get an empty key, which limit_req/limit_conn don't count
-HTTP+="map \"\$npm_trusted:\$npm_acme\" \$npm_limit_key {\n\t\"0:0\" \$binary_remote_addr;\n\tdefault \"\";\n}\n"
+HTTP+="map \"\$npm_trusted:\$npm_acme\" \$npm_limit_key {\n\t\"0:0\" \$npm_client_net;\n\tdefault \"\";\n}\n"
 ENABLED=0
 SCOPED_GEO=false
 LIMIT_REQ=0
 SCANNER_BAN=false
 
-if [ -n "${NPM_BLOCKED_IPS:-}" ]; then
+if [ -n "${NPM_BLOCKED_IPS:-}${NPM_BLOCKLISTS:-}" ]; then
 	HTTP+="geo \$npm_blocked_raw {\n\tdefault 0;\n"
-	validated_list="$(ip_list NPM_BLOCKED_IPS "$NPM_BLOCKED_IPS")" || log_fatal "Invalid NPM_BLOCKED_IPS"
+	validated_list="$(ip_list NPM_BLOCKED_IPS "${NPM_BLOCKED_IPS:-}")" || log_fatal "Invalid NPM_BLOCKED_IPS"
 	while read -r ip; do [ -n "$ip" ] && HTTP+="\t${ip} 1;\n"; done <<< "$validated_list"
+	if [ -n "${NPM_BLOCKLISTS:-}" ]; then
+		# The copies downloaded earlier; the backend refreshes them shortly after start
+		mkdir -p /data/blocklists
+		chown "${PUID:-0}:${PGID:-0}" /data/blocklists
+		BLOCKLIST_SUMMARY="$(node --input-type=module -e '
+			import { renderFromCache } from "/app/lib/blocklists.js";
+			const result = renderFromCache(process.env, process.argv[1], process.argv[2]);
+			const missing = result.missing.length ? `, downloading ${result.missing.join(", ")} after start` : "";
+			console.log(`${result.entries} networks${missing}`);
+		' /data/blocklists /etc/nginx/conf.d/include/blocklist-geo.conf)" || log_fatal "Invalid NPM_BLOCKLISTS"
+		chown "${PUID:-0}:${PGID:-0}" /etc/nginx/conf.d/include/blocklist-geo.conf
+		HTTP+="\tinclude /etc/nginx/conf.d/include/blocklist-geo.conf;\n"
+		log_info "Blocklists ${NPM_BLOCKLISTS}: ${BLOCKLIST_SUMMARY}"
+	fi
 	HTTP+="}\n"
 	HTTP+="map \"\$npm_blocked_raw:\$npm_trusted\" \$npm_blocked {\n\t\"1:0\" 1;\n\tdefault 0;\n}\n"
 	# 444 closes the connection without an answer
 	SERVER+="if (\$npm_blocked) {\n\treturn 444;\n}\n"
 	ENABLED=1
-	log_info "Blocked IPs: ${NPM_BLOCKED_IPS}"
+	[ -z "${NPM_BLOCKED_IPS:-}" ] || log_info "Blocked IPs: ${NPM_BLOCKED_IPS}"
 fi
 
 GEO_POLICY="${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK_ASN:-}"
@@ -243,7 +269,7 @@ if [ -n "${NPM_LOGIN_RATE_LIMIT:-}" ]; then
 	positive_int NPM_LOGIN_RATE_LIMIT_BURST "$LOGIN_BURST"
 	HTTP+="map \"\$request_method:\$uri\" \$npm_login_path {\n\tdefault 0;\n"
 	HTTP+="\t~*^POST:.*(/log-?in|/log-?on|/sign-?in|/auth|/session|/token|/password|/2fa|/otp|wp-login[.]php|xmlrpc[.]php) 1;\n}\n"
-	HTTP+="map \"\$npm_login_path:\$npm_trusted:\$npm_acme\" \$npm_login_key {\n\t\"1:0:0\" \$binary_remote_addr;\n\tdefault \"\";\n}\n"
+	HTTP+="map \"\$npm_login_path:\$npm_trusted:\$npm_acme\" \$npm_login_key {\n\t\"1:0:0\" \$npm_client_net;\n\tdefault \"\";\n}\n"
 	HTTP+="limit_req_zone \$npm_login_key zone=npm_login:10m rate=${NPM_LOGIN_RATE_LIMIT}r/m;\n"
 	SERVER+="limit_req zone=npm_login burst=${LOGIN_BURST} nodelay;\n"
 	LIMIT_REQ=1
@@ -377,6 +403,15 @@ if [ "$(is_true "${NPM_AUTOBAN:-}")" = '1' ]; then
 	positive_int NPM_AUTOBAN_THRESHOLD "$AB_THRESHOLD"
 	positive_int NPM_AUTOBAN_WINDOW "$AB_WINDOW"
 	positive_int NPM_AUTOBAN_TIME "$AB_TIME"
+	AB_MAX_TIME="${NPM_AUTOBAN_MAX_TIME:-604800}"
+	positive_int NPM_AUTOBAN_MAX_TIME "$AB_MAX_TIME"
+	(( AB_MAX_TIME >= AB_TIME )) || log_fatal "NPM_AUTOBAN_MAX_TIME must be at least NPM_AUTOBAN_TIME"
+	# Saved bans (written by nginx workers) and the ban log
+	mkdir -p /data/nginx/autoban
+	touch /data/nginx/autoban/bans.tsv /data/logs/autoban.log
+	chown -R "${PUID:-0}:${PGID:-0}" /data/nginx/autoban
+	chown "${PUID:-0}:${PGID:-0}" /data/logs/autoban.log
+	chmod 640 /data/logs/autoban.log
 	log_info "Autoban: ${AB_THRESHOLD} error answers in ${AB_WINDOW}s bans an IP for ${AB_TIME}s"
 fi
 CHALLENGE_HOSTS="nil"
@@ -416,6 +451,10 @@ return {
 	autoban_threshold = ${AB_THRESHOLD:-30},
 	autoban_window = ${AB_WINDOW:-60},
 	autoban_time = ${AB_TIME:-3600},
+	autoban_max_time = ${AB_MAX_TIME:-604800},
+	ban_file = "/data/nginx/autoban/bans.tsv",
+	ban_log = "/data/logs/autoban.log",
+	ban_save_interval = 10,
 	autoban_statuses = { [400] = true, [401] = true, [403] = true, [404] = true, [405] = true, [429] = true, [444] = true },
 	challenge_hosts = ${CHALLENGE_HOSTS},
 	challenge_difficulty = ${DIFFICULTY:-4},
@@ -423,10 +462,14 @@ return {
 }
 LUA
 	umask 022
-	HTTP+="lua_shared_dict npm_protect 20m;\nlua_package_path \"/etc/nginx/lua/?.lua;;\";\n"
+	HTTP+="lua_shared_dict npm_protect 20m;\nlua_shared_dict npm_bans 10m;\nlua_package_path \"/etc/nginx/lua/?.lua;;\";\n"
 	# The nginx master also runs as the configured PUID when privileges are dropped.
 	chown "${PUID:-0}:${PGID:-0}" "$LUA_CONF_FILE"
 	HTTP+="init_by_lua_block {\n\trequire(\"npm_protect\")\n}\n"
+	HTTP+="init_worker_by_lua_block {\n\trequire(\"npm_protect\").init_worker()\n}\n"
+	# Local control socket for `npm-protect` (list and lift bans); not reachable from outside
+	HTTP+="server {\n\tlisten unix:/run/nginx/npm-protect.sock;\n\taccess_log off;\n"
+	HTTP+="\tlocation / {\n\t\tcontent_by_lua_block {\n\t\t\trequire(\"npm_protect\").api()\n\t\t}\n\t}\n}\n"
 	SERVER+="access_by_lua_block {\n\trequire(\"npm_protect\").access()\n}\n"
 	SERVER+="log_by_lua_block {\n\trequire(\"npm_protect\").log()\n}\n"
 	ENABLED=1

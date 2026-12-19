@@ -46,3 +46,14 @@
     compress
     copytruncate
 }
+
+# NPM_AUTOBAN ban log, appended to by nginx workers
+/data/logs/autoban.log {
+    su npm npm
+    size 10M
+    rotate 5
+    missingok
+    notifempty
+    compress
+    copytruncate
+}

@@ -11,7 +11,8 @@ cleanup() {
 }
 trap cleanup EXIT
 testdata=https://raw.githubusercontent.com/maxmind/MaxMind-DB/a8e055abd49b91043f32f2494c39ebfbf0b54d08/test-data
-mkdir -p "$dir/data/nginx/proxy_host" "$dir/data/geoip"
+mkdir -p "$dir/data/nginx/proxy_host" "$dir/data/geoip" "$dir/data/blocklists"
+printf '# saved copy\n192.0.2.0/24\n' >"$dir/data/blocklists/firehol.txt"
 curl -fsSL --retry 3 "$testdata/GeoIP2-Country-Test.mmdb" -o "$dir/data/geoip/GeoLite2-Country.mmdb"
 curl -fsSL --retry 3 "$testdata/GeoLite2-ASN-Test.mmdb" -o "$dir/data/geoip/GeoLite2-ASN.mmdb"
 sha256sum -c - <<SUMS
@@ -52,12 +53,13 @@ docker run -d --pull=never --name "$name" --network none \
 	-e NPM_TRUSTED_PROXIES=loopback -e NPM_PROXY_PROTOCOL=true -e IP_RANGES_FETCH_ENABLED=false -e DISABLE_IPV6=true \
 	-e NPM_GEOIP_BLOCK=JP -e NPM_GEOIP_BLOCK_ASN=AS1221 -e 'NPM_GEOIP_HOSTS=shop.example.com,*.private.example.org' \
 	-e NPM_RATE_LIMIT=1 -e NPM_RATE_LIMIT_BURST=1 -e NPM_CONN_LIMIT=10 -e NPM_AUTOBAN=true -e NPM_AUTOBAN_THRESHOLD=2 \
-	-e NPM_BLOCK_SCANNERS=true -e NPM_WAF=block -e NPM_WAF_HOSTS=shop.example.com "$1"
+	-e NPM_BLOCK_SCANNERS=true -e NPM_BLOCKLISTS=firehol -e NPM_WAF=block -e NPM_WAF_HOSTS=shop.example.com "$1"
 docker exec "$name" curl -fsS --retry 60 --retry-all-errors --retry-delay 1 http://127.0.0.1:81/api/ | grep -q '"OK"'
 docker exec "$name" nginx -t
 check() {
 	local actual
-	actual=$(docker exec "$name" curl -sS -o /dev/null -w '%{http_code}' -H "Host: $2" -H "X-Test-Address: $3" "http://127.0.0.1:8090/${4:-index.html}")
+	# 000: connection closed without an answer (blocked or banned)
+	actual=$(docker exec "$name" curl -sS -o /dev/null -w '%{http_code}' -H "Host: $2" -H "X-Test-Address: $3" "http://127.0.0.1:8090/${4:-index.html}" || true)
 	echo "$2 $3 got $actual, expected $1"
 	[[ "$actual" == "$1" ]]
 }
@@ -85,14 +87,14 @@ docker exec "$name" bash -ec '
 # WAF (ModSecurity + OWASP CRS) on shop.example.com only. Each check uses its own address so
 # rate limits and autoban don't interfere.
 sqli='index.html?id=1%27%20OR%201%3D1--'
-check 403 shop.example.com 2a02:d3c0::10 "$sqli"
-check 200 shop.example.com 2a02:d3c0::11 index.html
+check 403 shop.example.com 2a02:d3c0:10::1 "$sqli"
+check 200 shop.example.com 2a02:d3c0:11::1 index.html
 # www.example.com is an alias in the same server block, but not in NPM_WAF_HOSTS
-check 200 www.example.com 2a02:d3c0::12 "$sqli"
+check 200 www.example.com 2a02:d3c0:12::1 "$sqli"
 # The scope follows nginx's host, not the Host header: an absolute request line for the
 # protected name with an unprotected Host header must still be inspected
 actual=$(docker exec "$name" curl -sS -o /dev/null -w '%{http_code}' --request-target "http://shop.example.com/$sqli" \
-	-H 'Host: www.example.com' -H 'X-Test-Address: 2a02:d3c0::13' http://127.0.0.1:8090/)
+	-H 'Host: www.example.com' -H 'X-Test-Address: 2a02:d3c0:13::1' http://127.0.0.1:8090/)
 echo "absolute-form shop.example.com with Host www.example.com got $actual, expected 403"
 [[ "$actual" == 403 ]]
 # Blocked requests are in the audit log, without request headers
@@ -127,3 +129,27 @@ echo "banned address got '$actual', expected no answer"
 actual=$(docker exec "$name" curl -sS -o /dev/null -w '%{http_code}' -H 'Host: pp.example.com' http://127.0.0.1/index.html)
 echo "direct port 80 got $actual"
 [[ "$actual" == 200 ]]
+
+# Blocklists: networks from the saved list copy are refused on every host
+check 000 www.example.com 192.0.2.5
+
+# IPv6 bans cover the whole /64: two errors from two addresses ban a third one
+check 404 www.example.com 2a02:d3c0:20::1 missing-page
+check 404 www.example.com 2a02:d3c0:20::2 missing-page
+# (rate limits come before bans in nginx, so let the 1 request/s allowance refill first)
+sleep 2
+check 000 www.example.com 2a02:d3c0:20::99
+docker exec "$name" npm-protect bans | grep -F '2a02:d3c0:20:0::/64'
+docker exec "$name" grep -F 'ban	2a02:d3c0:20:0::/64' /data/logs/autoban.log
+docker exec "$name" npm-protect unban 2a02:d3c0:20::5 | grep -F 'unbanned 2a02:d3c0:20:0::/64'
+sleep 2
+check 200 www.example.com 2a02:d3c0:20::99
+
+# Bans survive a restart (saved every 10 seconds)
+sleep 12
+docker restart "$name" >/dev/null
+docker exec "$name" curl -fsS --retry 60 --retry-all-errors --retry-delay 1 http://127.0.0.1:81/api/ | grep -q '"OK"'
+docker exec "$name" npm-protect bans | grep -F '198.51.100.7'
+actual=$(proxied 198.51.100.7 /index.html)
+echo "banned address after restart got '$actual', expected no answer"
+[[ -z "$actual" ]]

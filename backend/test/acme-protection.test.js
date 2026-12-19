@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-function generate(t, env, { modsecurity = true, baseLoader = true, custom = {} } = {}) {
+function generate(t, env, { modsecurity = true, baseLoader = true, custom = {}, files = {} } = {}) {
 	const cwd = fs.mkdtempSync(path.join(tmpdir(), "npm-geo-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 	const script = new URL("../../docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/47-protection.sh", import.meta.url);
@@ -13,7 +13,8 @@ function generate(t, env, { modsecurity = true, baseLoader = true, custom = {} }
 		.readFileSync(script, "utf8")
 		.replaceAll("/etc/nginx/", "./")
 		.replaceAll("/usr/lib/nginx/", "./")
-		.replaceAll("/data/", "./data/");
+		.replaceAll("/data/", "./data/")
+		.replaceAll("/app/lib/blocklists.js", new URL("../lib/blocklists.js", import.meta.url).href);
 	// What the nginx-full base image provides for the WAF
 	if (modsecurity) {
 		fs.mkdirSync(path.join(cwd, "modsec/crs/rules"), { recursive: true });
@@ -26,6 +27,10 @@ function generate(t, env, { modsecurity = true, baseLoader = true, custom = {} }
 	fs.mkdirSync(path.join(cwd, "data/nginx/custom"), { recursive: true });
 	for (const [name, content] of Object.entries(custom)) {
 		fs.writeFileSync(path.join(cwd, "data/nginx/custom", name), content);
+	}
+	for (const [name, content] of Object.entries(files)) {
+		fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
+		fs.writeFileSync(path.join(cwd, name), content);
 	}
 	// Run the prepare script in a disposable tree. Only its generated config is under test.
 	const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git/bin/bash.exe") : "bash";
@@ -390,4 +395,60 @@ test("upgrade adds the PROXY protocol listeners to existing hosts, HTTPS only wh
 	assert.ok(out.includes("ERROR No port 80 listener in ./dead_host/3.conf"));
 	// Protection off: the server include isn't added
 	assert.ok(!read("proxy_host/1.conf").includes("protection-server"));
+});
+
+test("IPv6 clients are limited per /64, and bans are saved, logged and escalate", (t) => {
+	const cwd = generate(t, { NPM_RATE_LIMIT: "10", NPM_AUTOBAN: "true", NPM_AUTOBAN_TIME: "600" });
+	const http = fs.readFileSync(path.join(cwd, "conf.d/include/protection-http.conf"), "utf8");
+	const lua = fs.readFileSync(path.join(cwd, "lua/npm_protect_conf.lua"), "utf8");
+	// 16-byte (IPv6) binary addresses are cut to their first 8 bytes; IPv4 stays whole
+	assert.ok(
+		http.includes(
+			'map $binary_remote_addr $npm_client_net {\n\t"~(?s)^(?<npm_net64>.{8}).{8}$" $npm_net64;\n\tdefault $binary_remote_addr;\n}',
+		),
+	);
+	assert.ok(http.includes('map "$npm_trusted:$npm_acme" $npm_limit_key {\n\t"0:0" $npm_client_net;'));
+	assert.ok(!http.includes('$binary_remote_addr;\n\tdefault ""'));
+	// Shared ban store, loaded and saved by one worker, and a local-only control socket
+	assert.ok(http.includes("lua_shared_dict npm_bans 10m;"));
+	assert.ok(http.includes('init_worker_by_lua_block {\n\trequire("npm_protect").init_worker()\n}'));
+	assert.ok(http.includes("listen unix:/run/nginx/npm-protect.sock;"));
+	assert.ok(lua.includes("autoban_time = 600,\n\tautoban_max_time = 604800,"));
+	assert.ok(lua.includes('ban_file = "./data/nginx/autoban/bans.tsv",'));
+	assert.ok(fs.existsSync(path.join(cwd, "data/nginx/autoban/bans.tsv")));
+	assert.ok(fs.existsSync(path.join(cwd, "data/logs/autoban.log")));
+
+	const capped = generate(t, { NPM_AUTOBAN: "true", NPM_AUTOBAN_MAX_TIME: "86400" });
+	assert.ok(
+		fs.readFileSync(path.join(capped, "lua/npm_protect_conf.lua"), "utf8").includes("autoban_max_time = 86400,"),
+	);
+	assert.throws(() => generate(t, { NPM_AUTOBAN: "true", NPM_AUTOBAN_TIME: "7200", NPM_AUTOBAN_MAX_TIME: "3600" }));
+	assert.throws(() => generate(t, { NPM_AUTOBAN: "true", NPM_AUTOBAN_MAX_TIME: "forever" }));
+});
+
+test("blocklists join the blocked IPs from the saved copies, and bad settings stop startup", (t) => {
+	const cached = { "data/blocklists/spamhaus.txt": "# saved\n1.10.16.0/20\n2001:678:254:0:0:0:0:0/48\n" };
+	const cwd = generate(t, { NPM_BLOCKLISTS: "spamhaus,firehol", NPM_BLOCKED_IPS: "203.0.113.7" }, { files: cached });
+	const http = fs.readFileSync(path.join(cwd, "conf.d/include/protection-http.conf"), "utf8");
+	const server = fs.readFileSync(path.join(cwd, "conf.d/include/protection-server.conf"), "utf8");
+	assert.ok(
+		http.includes(
+			"geo $npm_blocked_raw {\n\tdefault 0;\n\t203.0.113.7 1;\n\tinclude ./conf.d/include/blocklist-geo.conf;\n}",
+		),
+	);
+	assert.ok(server.includes("if ($npm_blocked) {\n\treturn 444;\n}"));
+	// firehol isn't downloaded yet; spamhaus comes from its saved copy
+	assert.equal(
+		fs.readFileSync(path.join(cwd, "conf.d/include/blocklist-geo.conf"), "utf8").split("\n").slice(1).join("\n"),
+		"1.10.16.0/20 1;\n2001:678:254:0:0:0:0:0/48 1;\n",
+	);
+
+	// Blocklists alone are enough, and the include file exists even before the first download
+	const alone = generate(t, { NPM_BLOCKLISTS: "firehol" });
+	assert.ok(
+		fs.readFileSync(path.join(alone, "conf.d/include/protection-http.conf"), "utf8").includes("blocklist-geo.conf"),
+	);
+	assert.ok(fs.existsSync(path.join(alone, "conf.d/include/blocklist-geo.conf")));
+	assert.throws(() => generate(t, { NPM_BLOCKLISTS: "abuseipdb" }));
+	assert.throws(() => generate(t, { NPM_BLOCKLISTS: "http://example.org/list.txt" }));
 });
