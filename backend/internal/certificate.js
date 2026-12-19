@@ -608,64 +608,68 @@ const internalCertificate = {
 	 */
 	delete: async (access, data) => {
 		await access.can("certificates:delete", data.id);
-		const hostRelations = ["proxy_hosts", "redirection_hosts", "dead_hosts", "streams"];
-		const row = await internalCertificate.get(access, { id: data.id, expand: hostRelations });
+		return withRenewalLock(data.id, async () => {
+			const hostRelations = ["proxy_hosts", "redirection_hosts", "dead_hosts", "streams"];
+			const row = await internalCertificate.get(access, { id: data.id, expand: hostRelations });
 
-		if (!row?.id) {
-			throw new error.ItemNotFoundError(data.id);
-		}
+			if (!row?.id) {
+				throw new error.ItemNotFoundError(data.id);
+			}
 
-		// A certificate that hosts still use can't be deleted: their rendered configs include its
-		// files, and revoking it would leave them serving a revoked certificate. Hosts may belong
-		// to other users, so only counts are reported.
-		const labels = {
-			proxy_hosts: "proxy host",
-			redirection_hosts: "redirection host",
-			dead_hosts: "404 host",
-			streams: "stream",
-		};
-		const usage = hostRelations
-			.map((rel) => ({ rel, count: row[rel]?.length || 0 }))
-			.filter((u) => u.count > 0)
-			.map((u) => `${u.count} ${labels[u.rel]}${u.count === 1 ? "" : "s"}`);
-		if (usage.length) {
-			throw new error.ValidationError(
-				`Certificate is in use by ${usage.join(", ")}. Remove it from them before deleting it.`,
-			);
-		}
-		for (const rel of hostRelations) {
-			delete row[rel];
-		}
-
-		await certificateModel.query().where("id", row.id).patch({
-			is_deleted: 1,
-		});
-
-		// Add to audit log
-		row.meta = internalCertificate.cleanMeta(row.meta);
-
-		await internalAuditLog.add(access, {
-			action: "deleted",
-			object_type: "certificate",
-			object_id: row.id,
-			meta: _.omit(row, omissions()),
-		});
-
-		if (row.provider === "letsencrypt") {
-			// Revoke the cert. Errors are logged by revokeLetsEncryptSsl.
-			await internalCertificate.revokeLetsEncryptSsl(row);
-			// Certbot leaves the files behind when it can't revoke (e.g. a broken renewal config),
-			// so remove them either way. No host uses them; that was checked above.
-			// The row is already deleted and audited, so leftover files are logged, not thrown:
-			// an error here would report a completed delete as failed, and a retry would 404.
-			const leftover = internalCertificate.removeLetsEncryptFiles(row.id);
-			if (leftover.length) {
-				logger.warn(
-					`Certificate #${row.id} was deleted, but these files could not be removed and should be deleted by hand: ${leftover.join(", ")}`,
+			// A certificate that hosts still use can't be deleted: their rendered configs include its
+			// files, and revoking it would leave them serving a revoked certificate. Hosts may belong
+			// to other users, so only counts are reported.
+			const labels = {
+				proxy_hosts: "proxy host",
+				redirection_hosts: "redirection host",
+				dead_hosts: "404 host",
+				streams: "stream",
+			};
+			const usage = hostRelations
+				.map((rel) => ({ rel, count: row[rel]?.length || 0 }))
+				.filter((u) => u.count > 0)
+				.map((u) => `${u.count} ${labels[u.rel]}${u.count === 1 ? "" : "s"}`);
+			if (usage.length) {
+				throw new error.ValidationError(
+					`Certificate is in use by ${usage.join(", ")}. Remove it from them before deleting it.`,
 				);
 			}
-		}
-		return true;
+			for (const rel of hostRelations) {
+				delete row[rel];
+			}
+
+			await certificateModel.query().where("id", row.id).patch({
+				is_deleted: 1,
+			});
+
+			internalCertificate.renewFailures.delete(row.id);
+
+			// Add to audit log
+			row.meta = internalCertificate.cleanMeta(row.meta);
+
+			await internalAuditLog.add(access, {
+				action: "deleted",
+				object_type: "certificate",
+				object_id: row.id,
+				meta: _.omit(row, omissions()),
+			});
+
+			if (row.provider === "letsencrypt") {
+				// Revoke the cert. Errors are logged by revokeLetsEncryptSsl.
+				await internalCertificate.revokeLetsEncryptSsl(row);
+				// Certbot leaves the files behind when it can't revoke (e.g. a broken renewal config),
+				// so remove them either way. No host uses them; that was checked above.
+				// The row is already deleted and audited, so leftover files are logged, not thrown:
+				// an error here would report a completed delete as failed, and a retry would 404.
+				const leftover = internalCertificate.removeLetsEncryptFiles(row.id);
+				if (leftover.length) {
+					logger.warn(
+						`Certificate #${row.id} was deleted, but these files could not be removed and should be deleted by hand: ${leftover.join(", ")}`,
+					);
+				}
+			}
+			return true;
+		});
 	},
 
 	/**
@@ -1211,17 +1215,17 @@ const internalCertificate = {
 	renew: async (access, data, options = {}) => {
 		const reload = options.reload !== false;
 		await access.can("certificates:update", data);
-		const certificate = await internalCertificate.get(access, data);
+		return withRenewalLock(data.id, async () => {
+			const certificate = await internalCertificate.get(access, data);
 
-		if (certificate.provider !== "letsencrypt") {
-			throw new error.ValidationError("Only Let's Encrypt certificates can be renewed");
-		}
-		const dryRun = options.dryRun === true;
-		if (dryRun && useLetsencryptServer() !== null) {
-			throw new error.ValidationError("Dry runs require the default Let's Encrypt staging server");
-		}
+			if (certificate.provider !== "letsencrypt") {
+				throw new error.ValidationError("Only Let's Encrypt certificates can be renewed");
+			}
+			const dryRun = options.dryRun === true;
+			if (dryRun && useLetsencryptServer() !== null) {
+				throw new error.ValidationError("Dry runs require the default Let's Encrypt staging server");
+			}
 
-		return withRenewalLock(certificate.id, async () => {
 			const renewMethod = certificate.meta.dns_challenge
 				? internalCertificate.renewLetsEncryptSslWithDnsChallenge
 				: internalCertificate.renewLetsEncryptSsl;
@@ -1405,7 +1409,6 @@ const internalCertificate = {
 
 		try {
 			const result = await runCertbot(args, adds.opts);
-			await utils.exec(`rm -f '/etc/letsencrypt/credentials/credentials-${certificate.id}' || true`);
 			logger.info(result);
 			return result;
 		} catch (err) {

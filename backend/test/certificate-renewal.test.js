@@ -9,7 +9,7 @@ import knex from "knex";
 import error from "../lib/error.js";
 import { up } from "../migrations/20261219120000_certificate_renewal_status.js";
 
-test("renewal only updates live dates and reloads after a real success", async (t) => {
+test("certificate issuance, renewal and deletion with an isolated SQLite database", async (t) => {
 	// Bind models to a disposable database without reading production keys or configuration.
 	const db = knex({ client: "sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true });
 	t.after(() => db.destroy());
@@ -164,5 +164,38 @@ test("renewal only updates live dates and reloads after a real success", async (
 			}
 			assert.equal(JSON.stringify(payload), original);
 		}
+	});
+
+	await t.test("all four host types block deletion, including disabled hosts", async () => {
+		for (const table of ["proxy_host", "redirection_host", "dead_host", "stream"]) {
+			await db.schema.createTable(table, (t) => {
+				t.increments("id");
+				t.integer("is_deleted").defaultTo(0);
+				t.integer("enabled").defaultTo(0);
+				t.integer("certificate_id");
+			});
+		}
+		for (const table of ["proxy_host", "redirection_host", "dead_host", "stream"]) {
+			await db(table).insert({ certificate_id: 1 });
+			const listed = (await cert.getAll(access, [`${table}s`])).find((item) => item.id === 1);
+			assert.equal(listed[`${table}s`].length, 1);
+			await assert.rejects(cert.delete(access, { id: 1 }), /Certificate is in use/);
+			assert.equal((await db("certificate").where({ id: 1 }).first()).is_deleted, 0);
+			await db(table).update({ is_deleted: 1 });
+		}
+	});
+
+	await t.test("deletion excludes concurrent renewals and handles a failed expired-certificate revoke", async (t) => {
+		const cleanup = t.mock.method(cert, "removeLetsEncryptFiles", () => []);
+		const run = t.mock.method(utils, "execFile", async (_, args) => {
+			assert.equal(args[0], "revoke");
+			await assert.rejects(cert.renew(access, { id: 1 }), /already running/);
+			throw new error.CommandError("Certificate has expired", 1);
+		});
+		await db("certificate").where({ id: 1 }).update({ expires_on: "2000-01-01 00:00:00" });
+		assert.equal(await cert.delete(access, { id: 1 }), true);
+		assert.equal(cleanup.mock.callCount(), 1);
+		await assert.rejects(cert.renew(access, { id: 1 }), error.ItemNotFoundError);
+		assert.equal(run.mock.callCount(), 1);
 	});
 });

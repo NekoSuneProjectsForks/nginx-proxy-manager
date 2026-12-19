@@ -306,8 +306,9 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #4635, #3305, #3599, #4625, #3824 Verify provider-specific API and import failures against live services
 - [x] #5719, #5606, #4655 Preserve pinned Certbot, pyOpenSSL, cryptography and josepy versions during DNS plugin installs
 - [ ] #2440, #2997, #4641, #4408, #5258 Check other plugin installation and network issues
-- [ ] #3925, #3624 `expected /etc/letsencrypt/live/npm-N/cert.pem to be a symlink` (broken renewal conf); #3251 keeps renewing deleted certs; #4511 deleting + re-adding wildcard errors; #5202 API crash revoking expired cert
-- [ ] #3465, #4288, #4818 **Deleting a cert in use breaks all hosts** → block delete while in use
+- [ ] #3925, #3624 `expected /etc/letsencrypt/live/npm-N/cert.pem to be a symlink` (broken renewal conf); #4511 deleting + re-adding wildcard errors
+- [x] #3251, #5202 Exclude deletion during renewal, ignore deleted rows and handle failed revocation of expired certificates
+- [x] #3465, #4288, #4818 **Deleting a cert in use breaks all hosts** → block delete while in use
 - [ ] #184, #2950, #516 **SSL options (Force SSL, HTTP/2, HSTS) not saved on first create**
 - [x] #1625, #4661 Keep ACME challenges on HTTP when Force SSL is active
 - [ ] #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
@@ -318,7 +319,8 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [x] Filter duplicate DNS credentials from host and audit metadata on read and write. Keep the original on the certificate for renewal.
 - [ ] #4450, #5655 Reusable credential references and a saved-credentials indicator without exposing secrets
 - [x] #2054, #6089 Bound generated `nice_name` to 255 characters while retaining every domain
-- [ ] #5704 Saving before cert list loads issues duplicate certs; #4370, #5113, #4416 cert shown "Inactive" when used on redirection hosts; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
+- [x] #4370, #5113, #4416 Include redirection host use in certificate list expansions
+- [ ] #5704 Saving before cert list loads issues duplicate certs; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
 - [ ] #4140, #4155, #4457, #3752 wrong cert / "unrecognized name"; #4352, #2875 host offline when cert assigned; #5021 dead host ignores SSL
 - [ ] DNS plugin breakages: #3432 Porkbun, #4914 Porkbun install, #3871 regru, #4343 INWX, #3644 ClouDNS, #3821 Oracle (PR #5706), #5516 EuroDNS, #5600 Hetzner, #5418 FreeDNS, #3447 websupport, #4200, #1706 netcup, #3544 GoDaddy, #4191 OVH, #2709 Infomaniak, #3098 ACME-DNS, #5786 reg.ru mTLS, #5139 base domain, #5140 deSEC
 - [ ] DNS provider requests: #3753 ipv64 (13r), #1106/#2178 All-inkl, #1154 Strato, #3318 AutoDNS, #4340 Squarespace, #4036 NameSilo, #4291 Dreamhost, #2153 Hurricane Electric, #4203 name.com, #961/#2352 FreeDNS, #1295 Servercow, #1795 hosting.de, #3278 cyon, #4649 Openprovider, #4506 simply.com, #5329 Technitium, #4749 Dynv6, #4568, #4543 BIND, #5580 regfish, #5755 Huawei, #5912, #5896, #5942

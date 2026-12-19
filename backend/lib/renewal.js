@@ -3,8 +3,9 @@ import error from "./error.js";
 // The DNS credential file belongs to the entire operation, including time spent
 // waiting for the global Certbot queue. Never let two callers share that file.
 const active = new Set();
-export async function withRenewalLock(id, run) {
-	if (active.has(id)) throw new error.ValidationError("Renewal already running for this certificate");
+export async function withRenewalLock(certificateId, run) {
+	const id = Number(certificateId);
+	if (active.has(id)) throw new error.ValidationError("Renewal or deletion already running for this certificate");
 	active.add(id);
 	try {
 		return await run();
