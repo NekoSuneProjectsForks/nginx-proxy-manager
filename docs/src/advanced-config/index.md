@@ -303,6 +303,19 @@ Bind the admin port to localhost, a LAN address or a VPN address instead of ever
       NPM_REQUIRE_2FA: 'admins'
 ```
 
+### Recover admin access
+
+Keep SSH access open when changing these settings. If you get a 403, cannot
+enrol in 2FA or nginx fails to start, remove `NPM_ADMIN_ALLOWED_IPS` and
+`NPM_REQUIRE_2FA` from Compose and its environment files. Temporarily publish
+only `127.0.0.1:81:81` for the admin port. Recreate the service with
+`docker compose up -d --force-recreate app` (replace `app` with your service).
+A restart alone keeps the old environment. Connect with
+`ssh -L 8181:127.0.0.1:81 user@server` and open `http://127.0.0.1:8181`.
+Correct the allowlist and enrol an administrator before restoring the policy.
+Removing the policy does not reset an already enrolled account's second factor.
+
+
 ### Using the admin UI from another address
 
 The API only accepts browser requests from the admin UI's own address. If you load the UI from a different origin (for example a dashboard that embeds it), list that origin:

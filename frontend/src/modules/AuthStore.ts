@@ -8,7 +8,7 @@ export class AuthStore {
 	// Only each login's expiry is kept here, to know whether the UI is logged in.
 	get tokens() {
 		const t = localStorage.getItem(TOKEN_KEY);
-		let tokens = [];
+		let tokens: TokenResponse[] = [];
 		if (t !== null) {
 			try {
 				tokens = JSON.parse(t);
@@ -16,10 +16,11 @@ export class AuthStore {
 				console.error("Failed to parse tokens from localStorage", e);
 			}
 		}
-		// Drop any token value left in storage by older versions
-		if (tokens.some((x: { token?: string }) => x?.token)) {
-			tokens = tokens.map((x: { expires: string }) => ({ token: "", expires: x.expires }));
-			localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
+		// A legacy JWT has no matching HttpOnly cookie. Start on the login screen
+		// immediately instead of treating its future expiry as a cookie session.
+		if (!Array.isArray(tokens) || tokens.some((x) => x?.token || typeof x?.expires !== "string")) {
+			this.clear();
+			return [];
 		}
 		return tokens;
 	}
@@ -37,7 +38,7 @@ export class AuthStore {
 	get expires() {
 		const t = this.token;
 		if (t && typeof t.expires !== "undefined") {
-			const expires = Number(t.expires);
+			const expires = getUnixTime(parseISO(t.expires));
 			if (expires && !Number.isNaN(expires)) {
 				return expires;
 			}

@@ -79,15 +79,15 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }: Props)
 	const logout = async () => {
 		try {
 			// Clear the HttpOnly login cookie on the server
-			await logoutApi();
+			const result = await logoutApi();
+			if (result.restored && AuthStore.count() >= 2) {
+				AuthStore.drop();
+				queryClient.clear();
+				window.location.reload();
+				return;
+			}
 		} catch (e) {
 			console.error("Logout request failed", e);
-		}
-		if (AuthStore.count() >= 2) {
-			AuthStore.drop();
-			queryClient.clear();
-			window.location.reload();
-			return;
 		}
 		AuthStore.clear();
 		setAuthenticated(false);
@@ -96,7 +96,8 @@ function AuthProvider({ children, tokenRefreshInterval = 5 * 60 * 1000 }: Props)
 
 	const refresh = async () => {
 		const response = await refreshToken();
-		handleTokenUpdate(response);
+		AuthStore.drop();
+		AuthStore.add(response);
 	};
 
 	useIntervalWhen(

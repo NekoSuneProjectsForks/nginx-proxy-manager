@@ -15,7 +15,11 @@ export const readCookie = (req, name) => {
 	for (const part of header.split(";")) {
 		const idx = part.indexOf("=");
 		if (idx > -1 && part.slice(0, idx).trim() === name) {
-			return decodeURIComponent(part.slice(idx + 1).trim());
+			try {
+				return decodeURIComponent(part.slice(idx + 1).trim());
+			} catch {
+				return null;
+			}
 		}
 	}
 	return null;

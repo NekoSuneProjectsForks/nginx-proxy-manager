@@ -25,13 +25,18 @@ set -e
 # Private/LAN addresses and Let's Encrypt HTTP challenges are never country-blocked.
 # Uses the real visitor IP, so set NPM_REAL_IP_HEADER behind Cloudflare first.
 
-log_info 'Protection settings ...'
+
 
 HTTP_FILE="/etc/nginx/conf.d/include/protection-http.conf"
 SERVER_FILE="/etc/nginx/conf.d/include/protection-server.conf"
 GEOIP_MODULE_FILE="/etc/nginx/modules/npm-geoip2.conf"
 LUA_CONF_FILE="/etc/nginx/lua/npm_protect_conf.lua"
 rm -f "$HTTP_FILE" "$SERVER_FILE" "$GEOIP_MODULE_FILE" "$LUA_CONF_FILE"
+
+if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}" ]]; then
+	return 0
+fi
+log_info 'Protection settings ...'
 
 # Prints validated IPs/CIDRs from a comma separated list, one per line; stops on anything else
 ip_list() {
@@ -98,7 +103,12 @@ if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
 	elif [ ! -f /usr/lib/nginx/modules/ngx_http_geoip2_module.so ]; then
 		log_error "The geoip2 nginx module isn't in this image; country blocking is OFF"
 	else
-		echo "load_module /usr/lib/nginx/modules/ngx_http_geoip2_module.so;" > "$GEOIP_MODULE_FILE"
+		if ! [[ "$NPM_GEOIP_DB" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+			log_fatal "NPM_GEOIP_DB must be a plain absolute path"
+		fi
+		if [ ! -f /etc/nginx/modules/ngx_http_geoip2_module.conf ]; then
+			echo "load_module /usr/lib/nginx/modules/ngx_http_geoip2_module.so;" > "$GEOIP_MODULE_FILE"
+		fi
 		HTTP+="geoip2 ${NPM_GEOIP_DB} {\n\tauto_reload 24h;\n\t\$npm_country country iso_code;\n}\n"
 		HTTP+="map \$npm_country \$npm_country_blocked {\n"
 		# Unknown country (private/LAN addresses) is never blocked

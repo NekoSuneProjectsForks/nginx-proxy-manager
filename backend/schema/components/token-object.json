@@ -10,7 +10,7 @@
 			"type": "string"
 		},
 		"token": {
-			"description": "JWT Token",
+			"description": "JWT for API clients. Empty when the UI receives an HttpOnly session cookie.",
 			"example": "eyJhbGciOiJSUzUxMiIsInR5cCI6IkpXVCJ9.ey...xaHKYr3Kk6MvkUjcC4",
 			"type": "string"
 		}

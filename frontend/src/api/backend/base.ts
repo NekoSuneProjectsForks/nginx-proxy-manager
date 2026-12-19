@@ -48,7 +48,7 @@ function buildBody(data?: Record<string, any>): string | undefined {
 async function processResponse(response: Response, preserveResponseKeys = false) {
 	const payload = await response.json();
 	if (!response.ok) {
-		if (response.status === 401) {
+		if (response.status === 401 && AuthStore.count() > 0) {
 			// Force logout user and reload the page if Unauthorized
 			AuthStore.clear();
 			queryClient.clear();

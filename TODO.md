@@ -12,6 +12,7 @@ Most important items from every section below, ranked by impact (security → th
 4. [x] JWT in `localStorage` (#5549) → HttpOnly SameSite=Strict cookie, UI requests marked with `X-NPM-Client` (CSRF check), `DELETE /api/tokens` logs out
 5. [ ] Update nginx/OpenResty in base image for the open CVEs (#5963, #5722, #5636): `docker-nginx-full` PR #45
 6. [x] Admin UI lock-down: `NPM_ADMIN_ALLOWED_IPS` allowlist, `NPM_REQUIRE_2FA=admins|all`, docs for binding port 81 to localhost/LAN (docs → Advanced Config → Securing the Admin UI)
+- [x] Clear legacy sessions, keep optional startup features off by default and document admin recovery
 
 ### P2: One broken thing takes everything down
 7. [x] One broken config blocks every save/renewal/reload → disable only the broken file (section 8, upstream PRs #6092, #6018–#6021)
@@ -229,10 +230,10 @@ Tip: many PRs can be cherry-picked straight into the fork: `git fetch upstream p
 Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sorted by reactions; `r` = reactions. Items already planned in sections 1–8, 11, 12 are marked with the section.
 
 #### Security bugs (fix first; checked against our code)
-- [ ] **#4509 CVE-2025-50579 CORS reflects any Origin with credentials.** Still in our code: `backend/lib/express/cors.js` echoes `req.headers.origin` + `Allow-Credentials: true`. Fix: only allow the admin UI's own origin (or a configured list)
+- [x] **#4509** Restrict credentialed CORS to the UI and configured origins
 - [ ] **#5545 Custom cert private key printed in logs.** Still in our code: `writeCustomCert()` in `internal/certificate.js` does `logger.info("Writing Custom Certificate:", certificate)` with `meta.certificate_key` inside. Log only the id
 - [x] **#4600** Migrate access-list passwords to APR1 and reuse hashes in htpasswd
-- [ ] **#5549 JWT kept in `localStorage`** (`frontend/src/modules/AuthStore.ts`) so any XSS can steal it. Move to an `HttpOnly; Secure; SameSite=Strict` cookie + CSRF token, shorter token life
+- [x] **#5549** HttpOnly UI cookies, client header and Bearer compatibility
 - [ ] #5207 Force-SSL redirect runs before the access list, leaking which hosts exist (PR #5208)
 - [ ] #4984 Basic auth allows plain-HTTP password submit when the IP is allowed; #5009 mixed-content warning on the auth page
 - [ ] #4336 Redact secrets in log files; #3816 encrypt DNS API keys (section 12)
@@ -516,8 +517,9 @@ Section 11 handles floods and exploit requests. This section is about stopping s
 
 ### Lock down the NPM admin panel (biggest risk: whoever owns NPM owns every site)
 - [ ] Don't publish port 81 to the internet. Bind it to LAN/VPN only (`127.0.0.1:81:81` or Tailscale/WireGuard) and document it in the compose example
-- [ ] Admin IP allowlist setting (only these IPs can reach the admin UI/API)
-- [ ] Force 2FA for admins; passkeys (upstream PR #5267)
+- [x] Admin IP allowlist via NPM_ADMIN_ALLOWED_IPS
+- [x] Force 2FA for admins via NPM_REQUIRE_2FA
+- [ ] Passkeys (upstream PR #5267)
 - [ ] Login rate limit + lockout, and alert on failed logins (Discord)
 - [ ] Session timeout and "log out all sessions"
 - [ ] Optional: put the admin UI behind its own password-lock page or SSO (section 2, upstream SSO PRs)

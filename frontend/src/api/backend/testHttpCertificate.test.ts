@@ -58,6 +58,7 @@ describe("certificate HTTP result keys", () => {
 		await expect(testHttpCertificate(["test-domain.example"])).rejects.toThrow(message);
 	});
 	it("still clears authentication on 401", async () => {
+		AuthStore.set({ expires: new Date(Date.now() + 3600000).toISOString(), token: "" });
 		const clear = vi.spyOn(AuthStore, "clear");
 		const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
 		reply({ error: { message: "unauthorized" } }, 401);

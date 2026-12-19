@@ -7,7 +7,13 @@
 -- Bot challenge: browsers solve a small proof-of-work in JavaScript once, then get a signed
 --   cookie for a day. Scripts and bots that don't run JavaScript never reach the site.
 
-local conf = require("npm_protect_conf")
+-- The prepare script only installs hooks and a config when Lua protection is enabled.
+local ok, conf = pcall(require, "npm_protect_conf")
+if not ok then
+	if not tostring(conf):find("module 'npm_protect_conf' not found", 1, true) then error(conf) end
+	local function noop() end
+	return { access = noop, log = noop }
+end
 local sha256 = require("resty.sha256")
 local str = require("resty.string")
 
