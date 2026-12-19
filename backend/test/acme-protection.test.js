@@ -78,3 +78,34 @@ test("invalid scoped policies stop startup before a partial policy can be used",
 	assert.throws(() => generate(t, { NPM_GEOIP_HOSTS: "only.example" }));
 	assert.throws(() => generate(t, { NPM_GEOIP_BLOCK: "JP,INVALID" }));
 });
+
+test("upgrade enables protection once on existing generated HTTP hosts only", (t) => {
+	const cwd = fs.mkdtempSync(path.join(tmpdir(), "npm-upgrade-"));
+	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+	const script = new URL("../../docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/48-host-protection.sh", import.meta.url);
+	const source = fs
+		.readFileSync(script, "utf8")
+		.replaceAll("/data/nginx/", "./")
+		.replace("[ -s /etc/nginx/conf.d/include/protection-server.conf ]", "[ -s ./active ]");
+	fs.writeFileSync(path.join(cwd, "upgrade.sh"), source);
+	const original = "# -----------\n# example.com\nserver {\n  listen 80;\n}\n";
+	for (const folder of ["proxy_host", "dead_host", "redirection_host", "stream", "custom"]) {
+		fs.mkdirSync(path.join(cwd, folder));
+		fs.writeFileSync(path.join(cwd, folder, "1.conf"), original);
+	}
+	const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git/bin/bash.exe") : "bash";
+	const run = () => execFileSync(bash, ["-s"], { cwd, input: "set -e\nlog_info() { :; }\n. ./upgrade.sh\n" });
+	const read = (folder) => fs.readFileSync(path.join(cwd, folder, "1.conf"), "utf8");
+	run();
+	assert.equal(read("proxy_host"), original);
+	fs.writeFileSync(path.join(cwd, "active"), "on");
+	run();
+	run();
+	for (const folder of ["proxy_host", "dead_host", "redirection_host"]) {
+		assert.equal(
+			read(folder),
+			original.replace("server {", "server {\n  include /etc/nginx/conf.d/include/protection-server[.]conf;"),
+		);
+	}
+	for (const folder of ["stream", "custom"]) assert.equal(read(folder), original);
+});

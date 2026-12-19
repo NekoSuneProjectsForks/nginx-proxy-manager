@@ -22,6 +22,7 @@ rm -f /etc/nginx/conf.d/include/admin-allow.conf
 . /etc/s6-overlay/s6-rc.d/prepare/45-admin-port.sh
 . /etc/s6-overlay/s6-rc.d/prepare/46-admin-config.sh
 . /etc/s6-overlay/s6-rc.d/prepare/47-protection.sh
+. /etc/s6-overlay/s6-rc.d/prepare/48-host-protection.sh
 . /etc/s6-overlay/s6-rc.d/prepare/50-ipv6.sh
 . /etc/s6-overlay/s6-rc.d/prepare/60-secrets.sh
 . /etc/s6-overlay/s6-rc.d/prepare/90-banner.sh

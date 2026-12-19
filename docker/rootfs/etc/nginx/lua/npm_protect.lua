@@ -169,6 +169,10 @@ function M.log()
 	if not conf.autoban or exempt() then
 		return
 	end
+	-- A regional policy denial on one name must not ban that visitor from unrelated sites.
+	if conf.scoped_geo and ngx.var.npm_geo_denied == "1" then
+		return
+	end
 	local status = ngx.status
 	if not conf.autoban_statuses[status] then
 		return

@@ -88,6 +88,7 @@ HTTP+="map \$uri \$npm_acme {\n\t~^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+\
 # Requests from trusted IPs get an empty key, which limit_req/limit_conn don't count
 HTTP+="map \"\$npm_trusted:\$npm_acme\" \$npm_limit_key {\n\t\"0:0\" \$binary_remote_addr;\n\tdefault \"\";\n}\n"
 ENABLED=0
+SCOPED_GEO=false
 
 if [ -n "${NPM_BLOCKED_IPS:-}" ]; then
 	HTTP+="geo \$npm_blocked_raw {\n\tdefault 0;\n"
@@ -118,6 +119,7 @@ if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
 		fi
 		HTTP+="geoip2 ${NPM_GEOIP_DB} {\n\tauto_reload 24h;\n\t\$npm_country country iso_code;\n}\n"
 		if [ -n "${NPM_GEOIP_HOSTS:-}" ]; then
+			SCOPED_GEO=true
 			# Match the requested hostname, including individual aliases within one NPM host.
 			HTTP+="map \$host \$npm_geo_scope {\n\thostnames;\n\tdefault 0;\n"
 			[[ "$NPM_GEOIP_HOSTS" != *$'\n'* && "$NPM_GEOIP_HOSTS" != *, ]] || log_fatal "Invalid NPM_GEOIP_HOSTS list"
@@ -222,6 +224,7 @@ if [ "$AUTOBAN" = "true" ] || [ "$CHALLENGE_HOSTS" != "nil" ]; then
 return {
 	secret = "${LUA_SECRET}",
 	autoban = ${AUTOBAN},
+	scoped_geo = ${SCOPED_GEO},
 	autoban_threshold = ${AB_THRESHOLD:-30},
 	autoban_window = ${AB_WINDOW:-60},
 	autoban_time = ${AB_TIME:-3600},
@@ -233,7 +236,8 @@ return {
 LUA
 	umask 022
 	HTTP+="lua_shared_dict npm_protect 20m;\nlua_package_path \"/etc/nginx/lua/?.lua;;\";\n"
-	# Loaded once by the master process (as root), so the secret file can stay private
+	# The nginx master also runs as the configured PUID when privileges are dropped.
+	chown "${PUID:-0}:${PGID:-0}" "$LUA_CONF_FILE"
 	HTTP+="init_by_lua_block {\n\trequire(\"npm_protect\")\n}\n"
 	SERVER+="access_by_lua_block {\n\trequire(\"npm_protect\").access()\n}\n"
 	SERVER+="log_by_lua_block {\n\trequire(\"npm_protect\").log()\n}\n"

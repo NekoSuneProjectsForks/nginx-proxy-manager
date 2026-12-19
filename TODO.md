@@ -39,6 +39,7 @@ Most important items from every section below, ranked by impact (security → th
 19. [x] Rate + connection limits for all hosts: `NPM_RATE_LIMIT`, `NPM_CONN_LIMIT`, `NPM_TRUSTED_IPS`. Still to do: per-host values in the UI (PR #5184)
 20. [ ] ~~Static IP blocklist (`NPM_BLOCKED_IPS`) and country blocking (`NPM_GEOIP_BLOCK`/`NPM_GEOIP_ALLOW`)~~ done. Still to do: automatic banning + ban list page (PR #6102)
 - [x] Scope GeoIP allow/block to selected names and wildcard subdomains with NPM_GEOIP_HOSTS, including aliases on a single host
+- [x] Enable protection on existing generated HTTP hosts at startup and prevent country denials on selected names from triggering global autobans
 21. [x] Bot challenge page (`NPM_BOT_CHALLENGE`, JS proof-of-work) + automatic banning (`NPM_AUTOBAN`). Still to do: CrowdSec bouncer (needs lua-resty-http in base image) and a ban list page in the UI
 22. [ ] ModSecurity + OWASP CRS: must be compiled into the base image first (docker-nginx-full TODO section 7)
 

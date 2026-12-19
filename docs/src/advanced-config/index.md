@@ -430,7 +430,7 @@ services:
       NPM_GEOIP_HOSTS: 'shop.example.com,*.private.example.org'
 ```
 
-`www.example.com` and the bare `private.example.org` remain unaffected. List every alias that needs protection. Omitting `NPM_GEOIP_HOSTS` applies the country policy to all managed HTTP hosts. The same selector works with `NPM_GEOIP_ALLOW`. Rate limits, IP bans and the bot challenge have their own scope. Unknown countries pass through. Missing databases or modules stop startup when a country policy is configured. Remove the three GeoIP settings and recreate the container to recover.
+`www.example.com` and the bare `private.example.org` remain unaffected. List every alias that needs protection. Country denials on selected names do not count towards global automatic bans. When protection is enabled, startup adds the optional include to recognized older generated HTTP host files. Look for warnings about unrecognized templates and re-save those hosts in the UI. Omitting `NPM_GEOIP_HOSTS` applies the country policy to all managed HTTP hosts. The same selector works with `NPM_GEOIP_ALLOW`. Rate limits, IP bans and the bot challenge have their own scope. Unknown countries pass through. Missing databases or modules stop startup when a country policy is configured. Remove the three GeoIP settings and recreate the container to recover.
 
 - Private/LAN addresses and Let's Encrypt HTTP challenges are never country-blocked, so renewals keep working.
 - Behind Cloudflare, set `NPM_REAL_IP_HEADER: 'CF-Connecting-IP'` first, or every visitor counts as a Cloudflare IP.
