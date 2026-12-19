@@ -12,7 +12,7 @@ Most important items from every section below, ranked by impact (security → th
 - [x] Test all three upgrade migrations twice and warn about irreversible password hashing
 4. [x] JWT in `localStorage` (#5549) → HttpOnly SameSite=Strict cookie, UI requests marked with `X-NPM-Client` (CSRF check), `DELETE /api/tokens` logs out
 5. [x] Wire the build to `ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node` through `NPM_BASE_IMAGE` (fork patches nginx to 1.31.10)
-- [ ] Publish the base, set the variable and verify both NPM architectures use the published image
+- [ ] Publish the base, set the variable and verify both NPM architectures use the published image (PR builds now default to the GHCR base too and run the protection smoke test on both architectures; still to confirm on a published run)
 - [x] Build a local preview with the pinned fork on both PR runners and test GeoIP through the running app before exporting it
 - [x] Bundle a checked image archive, isolated Compose setup and optional Japan block for selected hostnames
 6. [x] Admin UI lock-down: `NPM_ADMIN_ALLOWED_IPS` allowlist, `NPM_REQUIRE_2FA=admins|all`, docs for binding port 81 to localhost/LAN (docs → Advanced Config → Securing the Admin UI)
@@ -44,7 +44,7 @@ Most important items from every section below, ranked by impact (security → th
 - [x] Scope GeoIP allow/block to selected names and wildcard subdomains with NPM_GEOIP_HOSTS, including aliases on a single host
 - [x] Enable protection on existing generated HTTP hosts at startup and prevent country denials on selected names from triggering global autobans
 21. [x] Bot challenge page (`NPM_BOT_CHALLENGE`, JS proof-of-work) + automatic banning (`NPM_AUTOBAN`). Still to do: CrowdSec bouncer (needs lua-resty-http in base image) and a ban list page in the UI
-22. [ ] ModSecurity + OWASP CRS: must be compiled into the base image first (docker-nginx-full TODO section 7)
+22. [x] ModSecurity + OWASP CRS: `NPM_WAF=detect|block`, `NPM_WAF_PARANOIA`, `NPM_WAF_HOSTS`, exclusion files (docs → Advanced Config → Web application firewall). Still to do: per-host setting in the UI (section 11 "Protection" tab)
 
 ### P6: Most-wanted features
 23. [x] Backup download in Settings → Backup (`GET /api/backup`), restore steps in docs. Still to do: restore by upload
@@ -273,7 +273,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #409 **Folders / groups / tags / search** (30r), #3308, #5002, #4445 descriptions, #5214 custom names, #5452 PR → section 1 UI
 - [x] #257 **Custom timeouts per host** (32r) → section 8 missing features
 - [ ] #1417, #3518, #301, #4820, #5193, #1054, #4700, #6032 **Custom ACME server / EAB** (30r+17r+…); #1909 ZeroSSL, #3034 Google Trust, #4474 Buypass
-- [ ] #847, #551, #5368 **ModSecurity / Coraza WAF** (30r) → section 11
+- [x] #847, #551, #5368 **ModSecurity / Coraza WAF** (30r): ModSecurity + CRS via `NPM_WAF` (section 11)
 - [ ] #401 **Access log in the UI** (27r), #2957, #3687 live view, #2395 metrics → PR #5648, PR #5974
 - [ ] #1708 **Access lists with dynamic IPs / DDNS hostnames** (26r), #4787, #4351 rDNS, #4990 IPv6 prefix → PR #4386
 - [ ] #422 **SSL on default site** (23r), #4255, #622 444 on default → PR #5544
@@ -513,8 +513,8 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 - [ ] Banned IP list page in the UI with unban button
 
 ### Exploit / attack filtering (WAF)
-- [ ] **ModSecurity + OWASP Core Rule Set** per host: Off / Detect only / Block, with paranoia level 1–4
-- [ ] Rule exclusions per host (apps like Nextcloud and WordPress need known CRS exclusions)
+- [x] **ModSecurity + OWASP Core Rule Set**: Off / Detect only / Block, paranoia level 1–4, scoped by host name with `NPM_WAF_HOSTS` (env vars; a per-host UI field is part of the Protection tab above)
+- [x] Rule exclusions: `/data/nginx/custom/modsecurity_before.conf` / `modsecurity_after.conf` (per path or host with `ctl:` rules; CRS plugins for Nextcloud/WordPress can be included there)
 - [ ] Replace or extend `block-exploits.conf` (old regexes, see section 8) with CRS
 - [ ] Block common scanner paths: `/.env`, `/.git`, `wp-admin` on non-WordPress hosts, `phpmyadmin`, `/cgi-bin`
 - [ ] Block bad/empty user agents and known vulnerability scanners (sqlmap, nikto, masscan, zgrab)
@@ -533,7 +533,7 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 - [ ] Optional auto "Under attack" when requests/sec passes a threshold, auto-off after it calms down
 
 ### Upstream items already covering parts of this
-- [ ] Docker-nginx-full PR #3 (ModSecurity) and #8 (CrowdSec bouncer), issues #17, #26
+- [ ] Docker-nginx-full PR #3 (ModSecurity) and #8 (CrowdSec bouncer), issues #17, #26: both in the base image now; ModSecurity is wired up (`NPM_WAF`), the CrowdSec bouncer isn't yet
 - [ ] NPM PR #6090 (don't cache responses that set cookies) and the block-exploits notes in section 8
 
 ## 12. Hardening against backdoors, malware and takeover

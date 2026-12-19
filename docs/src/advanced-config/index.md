@@ -466,6 +466,44 @@ Scanners probing for `/wp-login.php`, `/.env` and the like, brute-force attempts
 
 Visitors to those domains first get a short "Checking your browser…" page that solves a small proof-of-work in JavaScript, then a cookie that lets them through for a day. Bots and scrapers that don't run JavaScript never reach the site (similar to Anubis or Cloudflare's challenge). API clients, apps and RSS readers can't pass it either, so only list domains that people visit in a browser. Let's Encrypt challenges and `NPM_TRUSTED_IPS` skip it.
 
+### Web application firewall (ModSecurity + OWASP Core Rule Set)
+
+Blocks common attacks before they reach your apps: SQL injection, cross-site scripting, path traversal, remote code execution attempts and known vulnerability scanners. It uses ModSecurity v3 with the [OWASP Core Rule Set](https://coreruleset.org/) built into the image.
+
+```yml
+    environment:
+      NPM_WAF: 'detect'                                  # start here, then 'block'
+      NPM_WAF_PARANOIA: '1'                              # 1-4, default 1
+      NPM_WAF_HOSTS: 'shop.example.com,*.example.org'    # optional, default: every host
+```
+
+- `detect` blocks nothing. It writes what would have been blocked to `/data/logs/modsecurity_audit.log`. Run it for a few days and check the log for false positives before you switch to `block`.
+- `block` answers attacks with `403`. With `NPM_AUTOBAN` on, those count towards a ban, so a scanner that keeps trying gets banned.
+- `NPM_WAF_PARANOIA` is the Core Rule Set paranoia level. Level 1 suits most sites. Levels 2–4 catch more but block more normal traffic, so they need exclusions for most apps.
+- `NPM_WAF_HOSTS` works like `NPM_GEOIP_HOSTS`. It takes exact names or `*.example.org` for subdomains (not the bare domain), and checks each requested name, including aliases inside one host. Without it, the WAF covers every proxy, redirection and 404 host. The admin UI is never covered.
+- `NPM_TRUSTED_IPS` and Let's Encrypt HTTP challenges skip the WAF.
+- The audit log records the client address, the matched rules and the URL. It leaves out request headers and bodies, so cookies and passwords are not logged. It rotates at 20 MB.
+
+**False positives.** Some apps (Nextcloud, WordPress admin, rich text editors, APIs that accept code or SQL) trip rules in normal use. Find the rule ID (`id "942100"`) in the audit log and add an exclusion:
+
+- `/data/nginx/custom/modsecurity_before.conf` is loaded before the rule set. Use it for runtime exclusions, for example turning a rule off for one path:
+
+  ```
+  SecRule REQUEST_URI "@beginsWith /remote.php/dav/" "id:1001,phase:1,pass,nolog,ctl:ruleRemoveById=920420"
+  ```
+
+- `/data/nginx/custom/modsecurity_after.conf` is loaded after the rule set. Use it to remove or change rules everywhere:
+
+  ```
+  SecRuleRemoveById 942100
+  ```
+
+The Core Rule Set project [publishes plugins with ready-made exclusions](https://github.com/coreruleset/plugin-registry) for Nextcloud, WordPress and others. Use IDs 1–99999 for your own rules. Recreate the container after creating either file. After that, edits apply on the next nginx reload, such as saving any host.
+
+- Requests to WAF-protected hosts are inspected in full before they reach your app, so very large uploads are buffered first. Uploads over 1 GB are passed through after the first 1 GB is inspected.
+- An invalid setting, a missing module, or a rule error in your exclusion files stops nginx from starting, and the log says why. Remove `NPM_WAF` and recreate the container to recover.
+- The WAF needs the `ghcr.io/nekosuneprojectsforks/nginx-full` base image, which this fork's image is built on.
+
 ## Backup and restore
 
 Admins can download a full backup from **Settings → Backup** (or `GET /api/backup`). It's a `.tar.gz` with:

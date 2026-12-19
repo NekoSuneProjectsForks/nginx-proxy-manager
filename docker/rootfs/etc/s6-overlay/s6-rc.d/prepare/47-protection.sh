@@ -22,7 +22,13 @@ set -e
 #   NPM_BOT_CHALLENGE        "all", or comma separated domains ("*.example.com" allowed): visitors
 #                            solve a JavaScript proof-of-work once a day before reaching the site
 #   NPM_BOT_CHALLENGE_DIFFICULTY  leading zero hex digits to find, 3-6 (default 4, ~1s on a phone)
+#   NPM_WAF                  "block" or "detect": ModSecurity with the OWASP Core Rule Set. "detect"
+#                            only writes what would be blocked to /data/logs/modsecurity_audit.log
+#   NPM_WAF_PARANOIA         CRS paranoia level 1-4 (default 1; higher catches more, with more false positives)
+#   NPM_WAF_HOSTS            optional exact domains or *.example.com to apply the WAF to
 #
+# Rule exclusions for the WAF go in /data/nginx/custom/modsecurity_before.conf (runtime `ctl:`
+# exclusions, before the rule set) and modsecurity_after.conf (`SecRuleRemoveById` and friends).
 # Private/LAN addresses and Let's Encrypt HTTP challenges are never country-blocked.
 # Uses the real visitor IP, so set NPM_REAL_IP_HEADER behind Cloudflare first.
 
@@ -32,9 +38,11 @@ HTTP_FILE="/etc/nginx/conf.d/include/protection-http.conf"
 SERVER_FILE="/etc/nginx/conf.d/include/protection-server.conf"
 GEOIP_MODULE_FILE="/etc/nginx/modules/npm-geoip2.conf"
 LUA_CONF_FILE="/etc/nginx/lua/npm_protect_conf.lua"
-rm -f "$HTTP_FILE" "$SERVER_FILE" "$GEOIP_MODULE_FILE" "$LUA_CONF_FILE"
+WAF_MODULE_FILE="/etc/nginx/modules/npm-modsecurity.conf"
+WAF_RULES_FILE="/etc/nginx/modsec/npm-waf.conf"
+rm -f "$HTTP_FILE" "$SERVER_FILE" "$GEOIP_MODULE_FILE" "$LUA_CONF_FILE" "$WAF_MODULE_FILE" "$WAF_RULES_FILE"
 
-if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_HOSTS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}" ]]; then
+if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_HOSTS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}${NPM_WAF:-}${NPM_WAF_PARANOIA:-}${NPM_WAF_HOSTS:-}" ]]; then
 	return 0
 fi
 log_info 'Protection settings ...'
@@ -65,6 +73,22 @@ country_list() {
 			log_fatal "${name}: '${cc}' is not a 2-letter country code"
 		fi
 		echo "$cc"
+	done
+}
+
+# Prints `map $host` entries ("\tname 1;") for validated exact domains or *.example.com wildcards
+host_map_entries() {
+	local name="$1" value="$2" host label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+	[[ "$value" != *$'\n'* && "$value" != *, ]] || log_fatal "Invalid ${name} list"
+	IFS=',' read -ra _hosts <<< "$value"
+	for host in "${_hosts[@]}"; do
+		host="${host,,}"
+		host="${host#"${host%%[![:space:]]*}"}"
+		host="${host%"${host##*[![:space:]]}"}"
+		if (( ${#host} > 253 )) || ! [[ "$host" =~ ^(\*\.)?${label}(\.${label})+$ ]]; then
+			log_fatal "${name} expects domains such as app.example.com or *.example.org"
+		fi
+		printf '\t%s 1;\n' "$host"
 	done
 }
 
@@ -122,19 +146,8 @@ if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
 			SCOPED_GEO=true
 			# Match the requested hostname, including individual aliases within one NPM host.
 			HTTP+="map \$host \$npm_geo_scope {\n\thostnames;\n\tdefault 0;\n"
-			[[ "$NPM_GEOIP_HOSTS" != *$'\n'* && "$NPM_GEOIP_HOSTS" != *, ]] || log_fatal "Invalid NPM_GEOIP_HOSTS list"
-			IFS=',' read -ra geo_hosts <<< "$NPM_GEOIP_HOSTS"
-			geo_label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
-			for host in "${geo_hosts[@]}"; do
-				host="${host,,}"
-				host="${host#"${host%%[![:space:]]*}"}"
-				host="${host%"${host##*[![:space:]]}"}"
-				if (( ${#host} > 253 )) || ! [[ "$host" =~ ^(\*\.)?${geo_label}(\.${geo_label})+$ ]]; then
-					log_fatal "NPM_GEOIP_HOSTS expects domains such as app.example.com or *.example.org"
-				fi
-				HTTP+="\t${host} 1;\n"
-			done
-			HTTP+="}\n"
+			entries="$(host_map_entries NPM_GEOIP_HOSTS "$NPM_GEOIP_HOSTS")" || log_fatal "Invalid NPM_GEOIP_HOSTS"
+			HTTP+="${entries//$'\t'/\\t}\n}\n"
 		fi
 		HTTP+="map \$npm_country \$npm_country_blocked {\n"
 		# Unknown country (private/LAN addresses) is never blocked
@@ -178,6 +191,86 @@ if [ -n "${NPM_CONN_LIMIT:-}" ]; then
 	SERVER+="limit_conn npm_conn ${NPM_CONN_LIMIT};\nlimit_conn_status 429;\n"
 	ENABLED=1
 	log_info "Connection limit: ${NPM_CONN_LIMIT} per IP"
+fi
+
+# WAF: ModSecurity v3 + OWASP Core Rule Set from the nginx-full base image.
+# The rules are loaded once at http level and switched on in each managed host's server block,
+# so a reload doesn't parse the rule set again for every host.
+WAF_MODE="$(echo "${NPM_WAF:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+case "$WAF_MODE" in
+	'' | off | false) WAF_MODE="" ;;
+	block) WAF_ENGINE="On" ;;
+	detect) WAF_ENGINE="DetectionOnly" ;;
+	*) log_fatal "NPM_WAF must be \"block\" or \"detect\" (got '${NPM_WAF}')" ;;
+esac
+if [ -z "$WAF_MODE" ] && [ -n "${NPM_WAF_PARANOIA:-}${NPM_WAF_HOSTS:-}" ]; then
+	log_fatal "NPM_WAF_PARANOIA and NPM_WAF_HOSTS require NPM_WAF=block or NPM_WAF=detect"
+fi
+if [ -n "$WAF_MODE" ]; then
+	WAF_PARANOIA="${NPM_WAF_PARANOIA:-1}"
+	[[ "$WAF_PARANOIA" =~ ^[1-4]$ ]] || log_fatal "NPM_WAF_PARANOIA must be 1, 2, 3 or 4"
+	if [ ! -f /usr/lib/nginx/modules/ngx_http_modsecurity_module.so ] \
+		|| [ ! -f /etc/nginx/modsec/modsecurity.conf ] || [ ! -d /etc/nginx/modsec/crs/rules ]; then
+		log_fatal "NPM_WAF needs ModSecurity and the OWASP Core Rule Set from the ghcr.io/nekosuneprojectsforks/nginx-full base image"
+	fi
+	if [ ! -f /etc/nginx/modules/ngx_http_modsecurity_module.conf ]; then
+		echo "load_module /usr/lib/nginx/modules/ngx_http_modsecurity_module.so;" > "$WAF_MODULE_FILE"
+	fi
+
+	# nginx decides which requests are in scope: the requested host ($host also covers absolute
+	# request lines and HTTP/2), not trusted, not an ACME challenge. ModSecurity can't read nginx
+	# variables, so the decision travels in the transaction id (UNIQUE_ID), which clients can't set.
+	if [ -n "${NPM_WAF_HOSTS:-}" ]; then
+		HTTP+="map \$host \$npm_waf_host {\n\thostnames;\n\tdefault 0;\n"
+		entries="$(host_map_entries NPM_WAF_HOSTS "$NPM_WAF_HOSTS")" || log_fatal "Invalid NPM_WAF_HOSTS"
+		HTTP+="${entries//$'\t'/\\t}\n}\n"
+		HTTP+="map \"\$npm_waf_host:\$npm_trusted:\$npm_acme\" \$npm_waf_scope {\n\t\"1:0:0\" 1;\n\tdefault 0;\n}\n"
+	else
+		HTTP+="map \"\$npm_trusted:\$npm_acme\" \$npm_waf_scope {\n\t\"0:0\" 1;\n\tdefault 0;\n}\n"
+	fi
+	HTTP+="modsecurity_rules_file ${WAF_RULES_FILE};\n"
+	HTTP+="modsecurity_transaction_id \"npm\$npm_waf_scope-\$request_id\";\n"
+	SERVER+="modsecurity on;\n"
+
+	# Audit log of blocked (or, in detect mode, would-be-blocked) requests. Headers and bodies
+	# (cookies, passwords) are not logged: A = client, H = matched rules with URI, Z = end.
+	WAF_AUDIT_LOG="/data/logs/modsecurity_audit.log"
+	touch "$WAF_AUDIT_LOG"
+	chown "${PUID:-0}:${PGID:-0}" "$WAF_AUDIT_LOG"
+	chmod 640 "$WAF_AUDIT_LOG"
+
+	WAF_CUSTOM_BEFORE=""
+	WAF_CUSTOM_AFTER=""
+	for custom in before after; do
+		file="/data/nginx/custom/modsecurity_${custom}.conf"
+		[ -e "$file" ] || continue
+		[[ -f "$file" && ! -L "$file" ]] || log_fatal "${file} must be a regular file"
+		[ "$custom" = before ] && WAF_CUSTOM_BEFORE="Include ${file}" || WAF_CUSTOM_AFTER="Include ${file}"
+		log_info "WAF: including ${file}"
+	done
+
+	cat > "$WAF_RULES_FILE" <<MODSEC
+# Generated at startup from NPM_WAF* env vars (see 47-protection.sh). Do not edit.
+SecRuleEngine ${WAF_ENGINE}
+Include /etc/nginx/modsec/modsecurity.conf
+
+SecAuditEngine RelevantOnly
+SecAuditLogRelevantStatus "^(?:5|4(?!04))"
+SecAuditLogParts AHZ
+SecAuditLogType Serial
+SecAuditLog ${WAF_AUDIT_LOG}
+
+# Out of scope (other host names, NPM_TRUSTED_IPS, ACME HTTP-01 tokens): engine off
+SecRule UNIQUE_ID "@beginsWith npm0-" "id:77001,phase:1,pass,nolog,t:none,ctl:ruleEngine=Off"
+
+Include /etc/nginx/modsec/crs/crs-setup.conf
+SecAction "id:900000,phase:1,pass,nolog,t:none,setvar:tx.blocking_paranoia_level=${WAF_PARANOIA}"
+${WAF_CUSTOM_BEFORE}
+Include /etc/nginx/modsec/crs/rules/*.conf
+${WAF_CUSTOM_AFTER}
+MODSEC
+	ENABLED=1
+	log_info "WAF: ${WAF_MODE}, paranoia level ${WAF_PARANOIA}${NPM_WAF_HOSTS:+, hosts ${NPM_WAF_HOSTS}}"
 fi
 
 # Autoban and bot challenge run in Lua (npm_protect.lua)

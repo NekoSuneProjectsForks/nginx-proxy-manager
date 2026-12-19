@@ -5,11 +5,28 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-function generate(t, env) {
+function generate(t, env, { modsecurity = true, baseLoader = true, custom = {} } = {}) {
 	const cwd = fs.mkdtempSync(path.join(tmpdir(), "npm-geo-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 	const script = new URL("../../docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/47-protection.sh", import.meta.url);
-	const source = fs.readFileSync(script, "utf8").replaceAll("/etc/nginx/", "./").replaceAll("/usr/lib/nginx/", "./");
+	const source = fs
+		.readFileSync(script, "utf8")
+		.replaceAll("/etc/nginx/", "./")
+		.replaceAll("/usr/lib/nginx/", "./")
+		.replaceAll("/data/", "./data/");
+	// What the nginx-full base image provides for the WAF
+	if (modsecurity) {
+		fs.mkdirSync(path.join(cwd, "modsec/crs/rules"), { recursive: true });
+		fs.mkdirSync(path.join(cwd, "modules"), { recursive: true });
+		fs.writeFileSync(path.join(cwd, "modsec/modsecurity.conf"), "");
+		fs.writeFileSync(path.join(cwd, "modules/ngx_http_modsecurity_module.so"), "");
+		if (baseLoader) fs.writeFileSync(path.join(cwd, "modules/ngx_http_modsecurity_module.conf"), "");
+	}
+	fs.mkdirSync(path.join(cwd, "data/logs"), { recursive: true });
+	fs.mkdirSync(path.join(cwd, "data/nginx/custom"), { recursive: true });
+	for (const [name, content] of Object.entries(custom)) {
+		fs.writeFileSync(path.join(cwd, "data/nginx/custom", name), content);
+	}
 	// Run the prepare script in a disposable tree. Only its generated config is under test.
 	const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git/bin/bash.exe") : "bash";
 	execFileSync(bash, ["-s"], {
@@ -24,6 +41,8 @@ function generate(t, env) {
 			touch modules/ngx_http_geoip2_module.{so,conf}
 			touch country.mmdb
 			NPM_GEOIP_DB="$PWD/country.mmdb"
+			PUID="$(id -u)"
+			PGID="$(id -g)"
 
 			${source}
 		`,
@@ -77,6 +96,96 @@ test("invalid scoped policies stop startup before a partial policy can be used",
 	}
 	assert.throws(() => generate(t, { NPM_GEOIP_HOSTS: "only.example" }));
 	assert.throws(() => generate(t, { NPM_GEOIP_BLOCK: "JP,INVALID" }));
+});
+
+function readWaf(cwd) {
+	const read = (file) => fs.readFileSync(path.join(cwd, file), "utf8");
+	return {
+		http: read("conf.d/include/protection-http.conf"),
+		server: read("conf.d/include/protection-server.conf"),
+		rules: read("modsec/npm-waf.conf"),
+	};
+}
+
+test("WAF blocks on every managed host by default, except trusted IPs and ACME tokens", (t) => {
+	const cwd = generate(t, { NPM_WAF: "Block" });
+	const { http, server, rules } = readWaf(cwd);
+	assert.ok(http.includes('map "$npm_trusted:$npm_acme" $npm_waf_scope {\n\t"0:0" 1;\n\tdefault 0;\n}'));
+	// Rules load once at http level; each host only switches the engine on
+	assert.ok(http.includes("modsecurity_rules_file ./modsec/npm-waf.conf;"));
+	assert.ok(http.includes('modsecurity_transaction_id "npm$npm_waf_scope-$request_id";'));
+	assert.ok(!server.includes("modsecurity_rules"));
+	assert.ok(server.includes("modsecurity on;"));
+	assert.ok(rules.includes("SecRuleEngine On\n"));
+	assert.ok(rules.includes("setvar:tx.blocking_paranoia_level=1"));
+	assert.ok(rules.includes("SecAuditLog ./data/logs/modsecurity_audit.log"));
+	assert.ok(rules.includes("SecAuditLogParts AHZ\n"));
+	assert.ok(fs.existsSync(path.join(cwd, "data/logs/modsecurity_audit.log")));
+	// The scope rule runs before the Core Rule Set, and the rule set loads after its setup file
+	const scope = rules.indexOf('SecRule UNIQUE_ID "@beginsWith npm0-"');
+	const setup = rules.indexOf("Include ./modsec/crs/crs-setup.conf");
+	const crs = rules.indexOf("Include ./modsec/crs/rules/*.conf");
+	assert.ok(scope > 0 && scope < setup && setup < crs);
+	assert.ok(rules.slice(scope).startsWith('SecRule UNIQUE_ID "@beginsWith npm0-" "id:77001,phase:1,'));
+	assert.ok(rules.includes("ctl:ruleEngine=Off"));
+	// The base image already loads the module
+	assert.equal(fs.existsSync(path.join(cwd, "modules/npm-modsecurity.conf")), false);
+});
+
+test("WAF detect mode, paranoia and host scope come from nginx's own host match", (t) => {
+	const cwd = generate(t, {
+		NPM_WAF: "detect",
+		NPM_WAF_PARANOIA: "3",
+		NPM_WAF_HOSTS: "Shop.Example.com, *.private.example.org",
+	});
+	const { http, rules } = readWaf(cwd);
+	assert.ok(rules.includes("SecRuleEngine DetectionOnly\n"));
+	assert.ok(rules.includes("setvar:tx.blocking_paranoia_level=3"));
+	assert.ok(
+		http.includes(
+			"map $host $npm_waf_host {\n\thostnames;\n\tdefault 0;\n\tshop.example.com 1;\n\t*.private.example.org 1;\n}",
+		),
+	);
+	assert.ok(
+		http.includes('map "$npm_waf_host:$npm_trusted:$npm_acme" $npm_waf_scope {\n\t"1:0:0" 1;\n\tdefault 0;\n}'),
+	);
+	// Client-supplied headers never decide the scope
+	assert.ok(!/REQUEST_HEADERS|SERVER_NAME/.test(rules));
+});
+
+test("WAF includes custom exclusion files around the Core Rule Set", (t) => {
+	const cwd = generate(
+		t,
+		{ NPM_WAF: "block" },
+		{ custom: { "modsecurity_before.conf": "# before", "modsecurity_after.conf": "# after" } },
+	);
+	const { rules } = readWaf(cwd);
+	const before = rules.indexOf("Include ./data/nginx/custom/modsecurity_before.conf");
+	const crs = rules.indexOf("Include ./modsec/crs/rules/*.conf");
+	const after = rules.indexOf("Include ./data/nginx/custom/modsecurity_after.conf");
+	assert.ok(before > 0 && before < crs && crs < after);
+});
+
+test("WAF loads the module itself when the base image has no loader for it", (t) => {
+	const cwd = generate(t, { NPM_WAF: "block" }, { baseLoader: false });
+	assert.equal(
+		fs.readFileSync(path.join(cwd, "modules/npm-modsecurity.conf"), "utf8"),
+		"load_module ./modules/ngx_http_modsecurity_module.so;\n",
+	);
+});
+
+test("invalid WAF settings or a base image without ModSecurity stop startup", (t) => {
+	assert.throws(() => generate(t, { NPM_WAF: "yes" }));
+	assert.throws(() => generate(t, { NPM_WAF: "block", NPM_WAF_PARANOIA: "5" }));
+	assert.throws(() => generate(t, { NPM_WAF: "block", NPM_WAF_PARANOIA: "0" }));
+	assert.throws(() => generate(t, { NPM_WAF_PARANOIA: "2" }));
+	assert.throws(() => generate(t, { NPM_WAF_HOSTS: "shop.example.com" }));
+	assert.throws(() => generate(t, { NPM_WAF: "block", NPM_WAF_HOSTS: "*" }));
+	assert.throws(() => generate(t, { NPM_WAF: "block", NPM_WAF_HOSTS: "shop.example.com;" }));
+	assert.throws(() => generate(t, { NPM_WAF: "block", NPM_WAF_HOSTS: "a.example.com," }));
+	assert.throws(() => generate(t, { NPM_WAF: "block" }, { modsecurity: false }));
+	// "off" is the same as not setting it
+	assert.doesNotThrow(() => generate(t, { NPM_WAF: "off" }));
 });
 
 test("upgrade enables protection once on existing generated HTTP hosts only", (t) => {

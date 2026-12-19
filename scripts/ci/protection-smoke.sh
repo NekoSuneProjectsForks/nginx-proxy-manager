@@ -31,7 +31,8 @@ docker run -d --pull=never --name "$name" --network none \
 	-v "$dir/data:/data" -v /etc/letsencrypt -v "$dir/country.mmdb:/country.mmdb:ro" \
 	-e NPM_TRUSTED_PROXIES=none -e IP_RANGES_FETCH_ENABLED=false -e DISABLE_IPV6=true \
 	-e NPM_GEOIP_DB=/country.mmdb -e NPM_GEOIP_BLOCK=JP -e 'NPM_GEOIP_HOSTS=shop.example.com,*.private.example.org' \
-	-e NPM_RATE_LIMIT=1 -e NPM_RATE_LIMIT_BURST=1 -e NPM_CONN_LIMIT=10 -e NPM_AUTOBAN=true -e NPM_AUTOBAN_THRESHOLD=2 "$1"
+	-e NPM_RATE_LIMIT=1 -e NPM_RATE_LIMIT_BURST=1 -e NPM_CONN_LIMIT=10 -e NPM_AUTOBAN=true -e NPM_AUTOBAN_THRESHOLD=2 \
+	-e NPM_WAF=block -e NPM_WAF_HOSTS=shop.example.com "$1"
 docker exec "$name" curl -fsS --retry 60 --retry-all-errors --retry-delay 1 http://127.0.0.1:81/api/ | grep -q '"OK"'
 docker exec "$name" nginx -t
 check() {
@@ -53,3 +54,23 @@ docker exec "$name" bash -ec '
 		curl -sS -o /dev/null -w "%{http_code}\n" -H "Host: shop.example.com" -H "X-Test-Address: 2a02:d3c0::2" http://127.0.0.1:8080/index.html
 	done
 ' | grep -x 429
+
+# WAF (ModSecurity + OWASP CRS) on shop.example.com only. Each check uses its own address so
+# rate limits and autoban don't interfere.
+sqli='index.html?id=1%27%20OR%201%3D1--'
+check 403 shop.example.com 2a02:d3c0::10 "$sqli"
+check 200 shop.example.com 2a02:d3c0::11 index.html
+# www.example.com is an alias in the same server block, but not in NPM_WAF_HOSTS
+check 200 www.example.com 2a02:d3c0::12 "$sqli"
+# The scope follows nginx's host, not the Host header: an absolute request line for the
+# protected name with an unprotected Host header must still be inspected
+actual=$(docker exec "$name" curl -sS -o /dev/null -w '%{http_code}' --request-target "http://shop.example.com/$sqli" \
+	-H 'Host: www.example.com' -H 'X-Test-Address: 2a02:d3c0::13' http://127.0.0.1:8080/)
+echo "absolute-form shop.example.com with Host www.example.com got $actual, expected 403"
+[[ "$actual" == 403 ]]
+# Blocked requests are in the audit log, without request headers
+docker exec "$name" grep -q 'id "949110"' /data/logs/modsecurity_audit.log
+if docker exec "$name" grep -qi 'X-Test-Address' /data/logs/modsecurity_audit.log; then
+	echo "Audit log contains request headers" >&2
+	exit 1
+fi
