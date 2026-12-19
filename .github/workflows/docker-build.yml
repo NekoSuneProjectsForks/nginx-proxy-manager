@@ -15,9 +15,10 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  # Base image. Set the repository variable NPM_BASE_IMAGE to build on our own fork
-  # (e.g. ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node) once it's published.
-  BASE_IMAGE: ${{ vars.NPM_BASE_IMAGE || 'nginxproxymanager/nginx-full:certbot-node' }}
+  # PRs can validate against upstream while the forked base image is being prepared.
+  # Pushes and manual/repository-dispatch builds use our published GHCR base by default.
+  # Override with the NPM_BASE_IMAGE repository variable when testing another base.
+  BASE_IMAGE: ${{ vars.NPM_BASE_IMAGE || (github.event_name == 'pull_request' && 'nginxproxymanager/nginx-full:certbot-node' || 'ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node') }}
 
 permissions:
   contents: read
