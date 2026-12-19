@@ -169,6 +169,17 @@ function M.log()
 	if not conf.autoban or exempt() then
 		return
 	end
+	-- Exploit probes and scanner tools (NPM_BLOCK_SCANNERS): no real visitor sends these, so one is enough
+	if conf.scanner_ban and ngx.var.npm_scan == "1" then
+		local ip = ngx.var.remote_addr
+		if not dict:get("ban:" .. ip) then
+			dict:set("ban:" .. ip, true, conf.autoban_time)
+			dict:delete("cnt:" .. ip)
+			ngx.log(ngx.WARN, "[npm-autoban] banned ", ip, " for ", conf.autoban_time, "s after an exploit probe: ",
+				ngx.var.request_method or "", " ", ngx.var.host or "", ngx.var.uri or "")
+		end
+		return
+	end
 	-- A regional policy denial on one name must not ban that visitor from unrelated sites.
 	if conf.scoped_geo and ngx.var.npm_geo_denied == "1" then
 		return

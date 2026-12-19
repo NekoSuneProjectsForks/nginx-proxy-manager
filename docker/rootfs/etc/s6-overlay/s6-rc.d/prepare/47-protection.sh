@@ -9,12 +9,20 @@ set -e
 #   NPM_RATE_LIMIT           requests per second per visitor IP, e.g. "20" (Layer 7 flood protection)
 #   NPM_RATE_LIMIT_BURST     extra requests allowed in a burst before 429 (default: 2x the rate)
 #   NPM_CONN_LIMIT           max open connections per visitor IP, e.g. "50" (slowloris-style attacks)
+#   NPM_LOGIN_RATE_LIMIT     login attempts (POSTs to login/sign-in/token paths) per minute per IP, e.g. "10"
+#   NPM_LOGIN_RATE_LIMIT_BURST  extra attempts allowed in a burst (default 5)
+#   NPM_CLIENT_TIMEOUT       seconds a client may take to send headers or body, or between reads of
+#                            the answer, e.g. "15" (Slowloris / slow POST / slow read)
+#   NPM_BLOCK_SCANNERS       "true": refuse vulnerability scanners and exploit probes (/.env, /.git,
+#                            path traversal, Log4Shell, sqlmap/nikto/nuclei..., TRACE). With
+#                            NPM_AUTOBAN one probe bans the IP straight away
 #   NPM_TRUSTED_IPS          IPs/CIDRs never limited or blocked (your LAN, monitoring), comma separated
 #   NPM_BLOCKED_IPS          IPs/CIDRs that are always refused, comma separated
-#   NPM_GEOIP_DB             path to a MaxMind GeoLite2-Country .mmdb, e.g. /data/geoip/GeoLite2-Country.mmdb
-#   NPM_GEOIP_BLOCK          country codes to refuse, e.g. "CN,RU"      (needs NPM_GEOIP_DB)
-#   NPM_GEOIP_ALLOW          only these countries get in, e.g. "GB,US"  (needs NPM_GEOIP_DB; wins over BLOCK)
-#   NPM_GEOIP_HOSTS          optional exact domains or *.example.com to apply the country policy to
+#   NPM_GEOIP_BLOCK          country codes to refuse, e.g. "CN,RU"      (needs a country database)
+#   NPM_GEOIP_ALLOW          only these countries get in, e.g. "GB,US"  (needs a country database; wins over BLOCK)
+#   NPM_GEOIP_BLOCK_ASN      networks (AS numbers) to refuse, e.g. "14061,16509" (needs GeoLite2-ASN)
+#   NPM_GEOIP_HOSTS          optional exact domains or *.example.com to apply the country/network policy to
+#                            (databases: see 44-geoip.sh; NPM_GEOIP_DB still overrides the country database)
 #   NPM_AUTOBAN              "true": ban IPs that get too many error answers (404 scans, 403, 429, ...)
 #   NPM_AUTOBAN_THRESHOLD    error answers allowed per window before a ban (default 30)
 #   NPM_AUTOBAN_WINDOW       window in seconds (default 60)
@@ -36,13 +44,12 @@ set -e
 
 HTTP_FILE="/etc/nginx/conf.d/include/protection-http.conf"
 SERVER_FILE="/etc/nginx/conf.d/include/protection-server.conf"
-GEOIP_MODULE_FILE="/etc/nginx/modules/npm-geoip2.conf"
 LUA_CONF_FILE="/etc/nginx/lua/npm_protect_conf.lua"
 WAF_MODULE_FILE="/etc/nginx/modules/npm-modsecurity.conf"
 WAF_RULES_FILE="/etc/nginx/modsec/npm-waf.conf"
-rm -f "$HTTP_FILE" "$SERVER_FILE" "$GEOIP_MODULE_FILE" "$LUA_CONF_FILE" "$WAF_MODULE_FILE" "$WAF_RULES_FILE"
+rm -f "$HTTP_FILE" "$SERVER_FILE" "$LUA_CONF_FILE" "$WAF_MODULE_FILE" "$WAF_RULES_FILE"
 
-if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_HOSTS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}${NPM_WAF:-}${NPM_WAF_PARANOIA:-}${NPM_WAF_HOSTS:-}" ]]; then
+if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_HOSTS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_BLOCK_ASN:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_LOGIN_RATE_LIMIT:-}${NPM_CLIENT_TIMEOUT:-}${NPM_BLOCK_SCANNERS:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}${NPM_WAF:-}${NPM_WAF_PARANOIA:-}${NPM_WAF_HOSTS:-}" ]]; then
 	return 0
 fi
 log_info 'Protection settings ...'
@@ -92,6 +99,21 @@ host_map_entries() {
 	done
 }
 
+# Prints validated AS numbers ("AS" prefix optional), one per line
+asn_list() {
+	local name="$1" value="$2" asn
+	[[ "$value" != *$'\n'* && "$value" != *, ]] || log_fatal "Invalid ${name} list"
+	IFS=',' read -ra _asns <<< "$value"
+	for asn in "${_asns[@]}"; do
+		asn="$(echo "$asn" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+		asn="${asn#AS}"
+		if ! [[ "$asn" =~ ^[1-9][0-9]{0,9}$ ]]; then
+			log_fatal "${name}: '${asn}' is not an AS number"
+		fi
+		echo "$asn"
+	done
+}
+
 positive_int() {
 	local name="$1" value="$2"
 	if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
@@ -113,6 +135,8 @@ HTTP+="map \$uri \$npm_acme {\n\t~^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+\
 HTTP+="map \"\$npm_trusted:\$npm_acme\" \$npm_limit_key {\n\t\"0:0\" \$binary_remote_addr;\n\tdefault \"\";\n}\n"
 ENABLED=0
 SCOPED_GEO=false
+LIMIT_REQ=0
+SCANNER_BAN=false
 
 if [ -n "${NPM_BLOCKED_IPS:-}" ]; then
 	HTTP+="geo \$npm_blocked_raw {\n\tdefault 0;\n"
@@ -126,28 +150,22 @@ if [ -n "${NPM_BLOCKED_IPS:-}" ]; then
 	log_info "Blocked IPs: ${NPM_BLOCKED_IPS}"
 fi
 
-if [ -n "${NPM_GEOIP_HOSTS:-}" ] && [ -z "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
-	log_fatal "NPM_GEOIP_HOSTS requires NPM_GEOIP_BLOCK or NPM_GEOIP_ALLOW"
+GEO_POLICY="${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK_ASN:-}"
+if [ -n "${NPM_GEOIP_HOSTS:-}" ] && [ -z "$GEO_POLICY" ]; then
+	log_fatal "NPM_GEOIP_HOSTS requires NPM_GEOIP_BLOCK, NPM_GEOIP_ALLOW or NPM_GEOIP_BLOCK_ASN"
 fi
-if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
-	if [ -z "${NPM_GEOIP_DB:-}" ] || [ ! -f "${NPM_GEOIP_DB}" ]; then
-		log_fatal "Country filtering requires NPM_GEOIP_DB pointing at a readable GeoLite2-Country .mmdb file"
-	elif [ ! -f /usr/lib/nginx/modules/ngx_http_geoip2_module.so ]; then
-		log_fatal "Country filtering requires the HTTP GeoIP2 module"
-	else
+# The databases themselves are loaded by 44-geoip.sh ($npm_country, $npm_asn, ...)
+if [ -n "$GEO_POLICY" ]; then
+	if [ ! -f /usr/lib/nginx/modules/ngx_http_geoip2_module.so ]; then
+		log_fatal "Country and network filtering require the HTTP GeoIP2 module"
+	fi
+	GEO_HIT=()
+	if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
+		if [ -z "${NPM_GEOIP_DB:-}" ] || [ ! -f "${NPM_GEOIP_DB}" ]; then
+			log_fatal "Country filtering needs a country database: set NPM_MAXMIND_ACCOUNT_ID and NPM_MAXMIND_LICENSE_KEY, put GeoLite2-Country.mmdb in /data/geoip, or point NPM_GEOIP_DB at one"
+		fi
 		if ! [[ "$NPM_GEOIP_DB" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
 			log_fatal "NPM_GEOIP_DB must be a plain absolute path"
-		fi
-		if [ ! -f /etc/nginx/modules/ngx_http_geoip2_module.conf ]; then
-			echo "load_module /usr/lib/nginx/modules/ngx_http_geoip2_module.so;" > "$GEOIP_MODULE_FILE"
-		fi
-		HTTP+="geoip2 ${NPM_GEOIP_DB} {\n\tauto_reload 24h;\n\t\$npm_country country iso_code;\n}\n"
-		if [ -n "${NPM_GEOIP_HOSTS:-}" ]; then
-			SCOPED_GEO=true
-			# Match the requested hostname, including individual aliases within one NPM host.
-			HTTP+="map \$host \$npm_geo_scope {\n\thostnames;\n\tdefault 0;\n"
-			entries="$(host_map_entries NPM_GEOIP_HOSTS "$NPM_GEOIP_HOSTS")" || log_fatal "Invalid NPM_GEOIP_HOSTS"
-			HTTP+="${entries//$'\t'/\\t}\n}\n"
 		fi
 		HTTP+="map \$npm_country \$npm_country_blocked {\n"
 		# Unknown country (private/LAN addresses) is never blocked
@@ -164,15 +182,39 @@ if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
 			log_info "Blocked countries: ${NPM_GEOIP_BLOCK}"
 		fi
 		HTTP+="}\n"
-		HTTP+="map \"\$npm_country_blocked:\$npm_trusted:\$npm_acme\" \$npm_geo_blocked {\n\t\"1:0:0\" 1;\n\tdefault 0;\n}\n"
-		if [ -n "${NPM_GEOIP_HOSTS:-}" ]; then
-			HTTP+="map \"\$npm_geo_scope:\$npm_geo_blocked\" \$npm_geo_denied {\n\t\"1:1\" 1;\n\tdefault 0;\n}\n"
-			SERVER+="if (\$npm_geo_denied) {\n\treturn 403;\n}\n"
-		else
-			SERVER+="if (\$npm_geo_blocked) {\n\treturn 403;\n}\n"
-		fi
-		ENABLED=1
+		GEO_HIT+=("npm_country_blocked")
 	fi
+	if [ -n "${NPM_GEOIP_BLOCK_ASN:-}" ]; then
+		if [ -z "${GEOIP_ASN_DB:-}" ] || [ ! -f "${GEOIP_ASN_DB}" ]; then
+			log_fatal "NPM_GEOIP_BLOCK_ASN needs GeoLite2-ASN.mmdb: add GeoLite2-ASN to NPM_MAXMIND_EDITIONS or put the file in /data/geoip"
+		fi
+		# Unknown networks (private/LAN addresses) are never blocked
+		HTTP+="map \$npm_asn \$npm_asn_blocked {\n\tdefault 0;\n"
+		validated_list="$(asn_list NPM_GEOIP_BLOCK_ASN "$NPM_GEOIP_BLOCK_ASN")" || log_fatal "Invalid NPM_GEOIP_BLOCK_ASN"
+		while read -r asn; do [ -n "$asn" ] && HTTP+="\t${asn} 1;\n"; done <<< "$validated_list"
+		HTTP+="}\n"
+		GEO_HIT+=("npm_asn_blocked")
+		log_info "Blocked networks: ${NPM_GEOIP_BLOCK_ASN}"
+	fi
+	if [ "${#GEO_HIT[@]}" = 2 ]; then
+		HTTP+="map \"\$npm_country_blocked\$npm_asn_blocked\" \$npm_geo_hit {\n\t\"00\" 0;\n\tdefault 1;\n}\n"
+		GEO_HIT=("npm_geo_hit")
+	fi
+	if [ -n "${NPM_GEOIP_HOSTS:-}" ]; then
+		SCOPED_GEO=true
+		# Match the requested hostname, including individual aliases within one NPM host.
+		HTTP+="map \$host \$npm_geo_scope {\n\thostnames;\n\tdefault 0;\n"
+		entries="$(host_map_entries NPM_GEOIP_HOSTS "$NPM_GEOIP_HOSTS")" || log_fatal "Invalid NPM_GEOIP_HOSTS"
+		HTTP+="${entries//$'\t'/\\t}\n}\n"
+	fi
+	HTTP+="map \"\$${GEO_HIT[0]}:\$npm_trusted:\$npm_acme\" \$npm_geo_blocked {\n\t\"1:0:0\" 1;\n\tdefault 0;\n}\n"
+	if [ -n "${NPM_GEOIP_HOSTS:-}" ]; then
+		HTTP+="map \"\$npm_geo_scope:\$npm_geo_blocked\" \$npm_geo_denied {\n\t\"1:1\" 1;\n\tdefault 0;\n}\n"
+		SERVER+="if (\$npm_geo_denied) {\n\treturn 403;\n}\n"
+	else
+		SERVER+="if (\$npm_geo_blocked) {\n\treturn 403;\n}\n"
+	fi
+	ENABLED=1
 fi
 
 if [ -n "${NPM_RATE_LIMIT:-}" ]; then
@@ -180,7 +222,8 @@ if [ -n "${NPM_RATE_LIMIT:-}" ]; then
 	BURST="${NPM_RATE_LIMIT_BURST:-$((NPM_RATE_LIMIT * 2))}"
 	positive_int NPM_RATE_LIMIT_BURST "$BURST"
 	HTTP+="limit_req_zone \$npm_limit_key zone=npm_req:20m rate=${NPM_RATE_LIMIT}r/s;\n"
-	SERVER+="limit_req zone=npm_req burst=${BURST} nodelay;\nlimit_req_status 429;\n"
+	SERVER+="limit_req zone=npm_req burst=${BURST} nodelay;\n"
+	LIMIT_REQ=1
 	ENABLED=1
 	log_info "Rate limit: ${NPM_RATE_LIMIT} requests/s per IP (burst ${BURST})"
 fi
@@ -191,6 +234,56 @@ if [ -n "${NPM_CONN_LIMIT:-}" ]; then
 	SERVER+="limit_conn npm_conn ${NPM_CONN_LIMIT};\nlimit_conn_status 429;\n"
 	ENABLED=1
 	log_info "Connection limit: ${NPM_CONN_LIMIT} per IP"
+fi
+
+# Brute force: a much lower rate for login attempts than for normal browsing
+if [ -n "${NPM_LOGIN_RATE_LIMIT:-}" ]; then
+	positive_int NPM_LOGIN_RATE_LIMIT "$NPM_LOGIN_RATE_LIMIT"
+	LOGIN_BURST="${NPM_LOGIN_RATE_LIMIT_BURST:-5}"
+	positive_int NPM_LOGIN_RATE_LIMIT_BURST "$LOGIN_BURST"
+	HTTP+="map \"\$request_method:\$uri\" \$npm_login_path {\n\tdefault 0;\n"
+	HTTP+="\t~*^POST:.*(/log-?in|/log-?on|/sign-?in|/auth|/session|/token|/password|/2fa|/otp|wp-login[.]php|xmlrpc[.]php) 1;\n}\n"
+	HTTP+="map \"\$npm_login_path:\$npm_trusted:\$npm_acme\" \$npm_login_key {\n\t\"1:0:0\" \$binary_remote_addr;\n\tdefault \"\";\n}\n"
+	HTTP+="limit_req_zone \$npm_login_key zone=npm_login:10m rate=${NPM_LOGIN_RATE_LIMIT}r/m;\n"
+	SERVER+="limit_req zone=npm_login burst=${LOGIN_BURST} nodelay;\n"
+	LIMIT_REQ=1
+	ENABLED=1
+	log_info "Login rate limit: ${NPM_LOGIN_RATE_LIMIT} attempts/minute per IP (burst ${LOGIN_BURST})"
+fi
+if [ "$LIMIT_REQ" = 1 ]; then
+	SERVER+="limit_req_status 429;\n"
+fi
+
+# Slow attacks: clients that send or read very slowly to hold connections open
+if [ -n "${NPM_CLIENT_TIMEOUT:-}" ]; then
+	positive_int NPM_CLIENT_TIMEOUT "$NPM_CLIENT_TIMEOUT"
+	if (( NPM_CLIENT_TIMEOUT < 5 || NPM_CLIENT_TIMEOUT > 300 )); then
+		log_fatal "NPM_CLIENT_TIMEOUT must be between 5 and 300 seconds"
+	fi
+	HTTP+="client_header_timeout ${NPM_CLIENT_TIMEOUT}s;\nclient_body_timeout ${NPM_CLIENT_TIMEOUT}s;\n"
+	HTTP+="send_timeout ${NPM_CLIENT_TIMEOUT}s;\nreset_timedout_connection on;\n"
+	ENABLED=1
+	log_info "Client timeout: ${NPM_CLIENT_TIMEOUT}s"
+fi
+
+# Vulnerability scanners and exploit probes. Only things no real visitor of a site asks for:
+# secrets and version control folders, router botnet exploits, database dumps, encoded path
+# traversal, Log4Shell, scanner tools that name themselves, and debugging methods.
+if [ "$(is_true "${NPM_BLOCK_SCANNERS:-}")" = '1' ]; then
+	HTTP+="map \$uri \$npm_probe_path {\n\tdefault 0;\n"
+	HTTP+="\t~*/[.](env|git|svn|hg|bzr|aws|ssh|docker|kube|npmrc|htpasswd|ds_store)([./]|\$) 1;\n"
+	HTTP+="\t~*/(wp-config[.]php|phpinfo[.]php|eval-stdin[.]php|vendor/phpunit/|boaform/|gponform/|hnap1|etc/passwd) 1;\n"
+	HTTP+="\t~*[.]sql([.](gz|zip|bz2|7z))?\$ 1;\n}\n"
+	HTTP+="map \$request_uri \$npm_probe_raw {\n\tdefault 0;\n"
+	HTTP+="\t\"~*(%2e%2e|[.][.]%2f|%252e|[\$][{]jndi:|%24%7bjndi)\" 1;\n}\n"
+	HTTP+="map \$http_user_agent \$npm_probe_ua {\n\tdefault 0;\n"
+	HTTP+="\t\"~*(sqlmap|nikto|nmap|masscan|zgrab|nuclei|wpscan|dirbuster|gobuster|feroxbuster|ffuf|wfuzz|acunetix|netsparker|nessus|openvas|jaeles|whatweb|censysinspect|l9explore|l9tcpid|[\$][{]jndi:)\" 1;\n}\n"
+	HTTP+="map \$request_method \$npm_probe_method {\n\tdefault 0;\n\tTRACE 1;\n\tTRACK 1;\n\tDEBUG 1;\n\tCONNECT 1;\n}\n"
+	HTTP+="map \"\$npm_probe_path\$npm_probe_raw\$npm_probe_ua\$npm_probe_method:\$npm_trusted:\$npm_acme\" \$npm_scan {\n"
+	HTTP+="\t~^0+: 0;\n\t~:0:0\$ 1;\n\tdefault 0;\n}\n"
+	SERVER+="if (\$npm_scan) {\n\treturn 403;\n}\n"
+	ENABLED=1
+	log_info "Blocking vulnerability scanners and exploit probes"
 fi
 
 # WAF: ModSecurity v3 + OWASP Core Rule Set from the nginx-full base image.
@@ -277,6 +370,7 @@ fi
 AUTOBAN="false"
 if [ "$(is_true "${NPM_AUTOBAN:-}")" = '1' ]; then
 	AUTOBAN="true"
+	[ "$(is_true "${NPM_BLOCK_SCANNERS:-}")" = '1' ] && SCANNER_BAN=true
 	AB_THRESHOLD="${NPM_AUTOBAN_THRESHOLD:-30}"
 	AB_WINDOW="${NPM_AUTOBAN_WINDOW:-60}"
 	AB_TIME="${NPM_AUTOBAN_TIME:-3600}"
@@ -318,6 +412,7 @@ return {
 	secret = "${LUA_SECRET}",
 	autoban = ${AUTOBAN},
 	scoped_geo = ${SCOPED_GEO},
+	scanner_ban = ${SCANNER_BAN},
 	autoban_threshold = ${AB_THRESHOLD:-30},
 	autoban_window = ${AB_WINDOW:-60},
 	autoban_time = ${AB_TIME:-3600},

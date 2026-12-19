@@ -20,3 +20,17 @@ node --input-type=module -e '
 	import { realIpConfig } from "/app/lib/real-ip.js";
 	process.stdout.write(realIpConfig(process.env));
 ' > /etc/nginx/conf.d/include/real-ip-header.conf
+
+# PROXY protocol listeners (NPM_PROXY_PROTOCOL): written only when enabled
+rm -f /etc/nginx/conf.d/include/proxy-protocol-{http,https,server}.conf
+node --input-type=module -e '
+	import fs from "node:fs";
+	import { proxyProtocolConfig } from "/app/lib/real-ip.js";
+	const files = proxyProtocolConfig(process.env);
+	for (const [name, text] of Object.entries(files ?? {})) {
+		fs.writeFileSync(`/etc/nginx/conf.d/include/proxy-protocol-${name}.conf`, text);
+	}
+'
+if [ -f /etc/nginx/conf.d/include/proxy-protocol-server.conf ]; then
+	log_info "PROXY protocol on ports 8080 (HTTP) and 8443 (HTTPS), from ${NPM_TRUSTED_PROXIES}"
+fi

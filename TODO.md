@@ -42,6 +42,10 @@ Most important items from every section below, ranked by impact (security → th
 19. [x] Rate + connection limits for all hosts: `NPM_RATE_LIMIT`, `NPM_CONN_LIMIT`, `NPM_TRUSTED_IPS`. Still to do: per-host values in the UI (PR #5184)
 20. [ ] ~~Static IP blocklist (`NPM_BLOCKED_IPS`) and country blocking (`NPM_GEOIP_BLOCK`/`NPM_GEOIP_ALLOW`)~~ done. Still to do: automatic banning + ban list page (PR #6102)
 - [x] Scope GeoIP allow/block to selected names and wildcard subdomains with NPM_GEOIP_HOSTS, including aliases on a single host
+- [x] MaxMind databases with your own account: NPM_MAXMIND_ACCOUNT_ID / NPM_MAXMIND_LICENSE_KEY(__FILE), download at start + 12-hour refresh into /data/geoip, or your own .mmdb files there
+- [x] Tag every request with country and AS number in access logs ([Geo JP AS2516]), optional X-GeoIP-* headers to apps (NPM_GEOIP_HEADERS)
+- [x] Block networks by AS number (NPM_GEOIP_BLOCK_ASN), same host scope and exemptions as countries
+- [ ] Show the GeoIP tag in a UI (ban list / traffic page, see #6102 and #5974)
 - [x] Enable protection on existing generated HTTP hosts at startup and prevent country denials on selected names from triggering global autobans
 21. [x] Bot challenge page (`NPM_BOT_CHALLENGE`, JS proof-of-work) + automatic banning (`NPM_AUTOBAN`). Still to do: CrowdSec bouncer (needs lua-resty-http in base image) and a ban list page in the UI
 22. [x] ModSecurity + OWASP CRS: `NPM_WAF=detect|block`, `NPM_WAF_PARANOIA`, `NPM_WAF_HOSTS`, exclusion files (docs → Advanced Config → Web application firewall). Still to do: per-host setting in the UI (section 11 "Protection" tab)
@@ -217,7 +221,7 @@ Found by reading the templates (`backend/templates/`), the baked-in config (`doc
 - [ ] Forward path and "strip path prefix" on the main location, not only on custom locations
 - [ ] Per-host access/error log toggle and log level, plus log rotation size settings
 - [ ] IP allow/deny on streams (TCP/UDP)
-- [ ] `proxy_protocol` support on HTTP hosts and streams (for HAProxy, Cloudflare Spectrum, game servers)
+- [x] `proxy_protocol` support on HTTP hosts and streams (for HAProxy, Cloudflare Spectrum, game servers) (HTTP hosts done: `NPM_PROXY_PROTOCOL` adds ports 8080/8443; streams still to do)
 - [ ] Internal "auth_request" forwarding to external auth (Authelia, Authentik, Cloudflare Access) as a simple option
 - [ ] Custom upstream `Host` header override
 - [ ] Bot/AI-crawler blocking preset (user-agent list) and `robots.txt` override
@@ -279,7 +283,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #422 **SSL on default site** (23r), #4255, #622 444 on default → PR #5544
 - [ ] #1969 **Stream port ranges** (22r), #4720 → section 4
 - [ ] #1605 Disable admin login (19r) (only behind VPN/LAN; risky, make it opt-in)
-- [ ] #1114 **PROXY protocol** (19r) → PRs #4105, #5511, #4505
+- [x] #1114 **PROXY protocol** (19r) → PRs #4105, #5511, #4505 (HTTP hosts: `NPM_PROXY_PROTOCOL`)
 - [x] #812 gzip per host (16r) → PR #5816
 - [x] #1807, #3970, #3295, #6045 Resolve stream and supported custom location targets at runtime (see P2 exceptions)
 - [x] #677 Configurable renewal interval (13r), #5483 short-lived certs → section 3
@@ -300,7 +304,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #5175 directives after `proxy.conf` include, #4915 config templates/snippets, #4594 global snippets, #5761 reusable access rules, #3628 custom config for streams
 - [ ] #2895, #3460, #4705, #4595, #4982, #3669, #991 **access lists per custom location** (PR #5282); #4761, #5850, #6037 multiple access lists per host; #5125 access lists on streams (PR #5211)
 - [ ] #5277, #3846, #4971, #5708 notes on access-list entries (PR #5540); #3857 add many IPs at once
-- [ ] #5586 Trust `X-Forwarded-For` toggle; #5374 use real IP for IP ACLs; #1358, #3267, #4029, #3337 real IP (Cloudflare, IPv6, streams) → section 8 Cloudflare real IP
+- [x] #5586 Trust `X-Forwarded-For` toggle; #5374 use real IP for IP ACLs; #1358, #3267, #4029, #3337 real IP (Cloudflare, IPv6, streams) → section 8 Cloudflare real IP (HTTP: `NPM_TRUSTED_PROXIES` with cloudflare/tailscale/private/loopback + `NPM_REAL_IP_HEADER`; streams still to do)
 - [ ] #4492 `proxy_ssl_verify off` checkbox (section 8)
 - [ ] #5541 stream descriptions (PR #6049), #4829 empty port field, #5604 bind to a host IP, #4122/#2969/#5094/#4369/#5832/#2516/#3842/#4004/#4796 custom ports per host (PR #4127)
 
@@ -487,20 +491,20 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 - [ ] "Under attack" button on the dashboard that switches every host (or chosen hosts) to the strongest level at once
 
 ### Layer 7 rate limiting (built into nginx)
-- [ ] `limit_req_zone` per IP (`$binary_remote_addr`) with per-host rate and burst (`limit_req ... burst=N nodelay`)
-- [ ] `limit_conn` per IP and per host (max connections at once)
-- [ ] Separate, stricter limits for login/API paths (`/login`, `/wp-login.php`, `/api/`)
+- [x] `limit_req_zone` per IP (`$binary_remote_addr`) with per-host rate and burst (`limit_req ... burst=N nodelay`) (`NPM_RATE_LIMIT`, global; per host is part of the Protection tab)
+- [x] `limit_conn` per IP and per host (max connections at once) (`NPM_CONN_LIMIT`)
+- [x] Separate, stricter limits for login/API paths (`/login`, `/wp-login.php`, `/api/`) (`NPM_LOGIN_RATE_LIMIT`, POSTs to login-like paths)
 - [ ] Return `429` with a themed "slow down" page
-- [ ] Whitelist IPs/ranges that are never limited (your own IP, LAN, monitoring)
-- [ ] Must use the real visitor IP behind Cloudflare first (section 8 "Real visitor IP is wrong"), or everyone gets limited as one Cloudflare IP
+- [x] Whitelist IPs/ranges that are never limited (your own IP, LAN, monitoring) (`NPM_TRUSTED_IPS`)
+- [x] Must use the real visitor IP behind Cloudflare first (section 8 "Real visitor IP is wrong"), or everyone gets limited as one Cloudflare IP (also Tailscale, Cloudflare Tunnel, VPS forwarders via PROXY protocol)
 
 ### Slow attacks (Slowloris, slow POST)
-- [ ] Tighten `client_header_timeout`, `client_body_timeout`, `send_timeout`, `keepalive_timeout` (now 90s globally) for protected hosts
+- [x] Tighten `client_header_timeout`, `client_body_timeout`, `send_timeout`, `keepalive_timeout` (now 90s globally) for protected hosts (`NPM_CLIENT_TIMEOUT`, all but keepalive)
 - [ ] Limit `large_client_header_buffers` and `client_max_body_size` per host (global is 2000m)
-- [ ] `reset_timedout_connection on`
+- [x] `reset_timedout_connection on` (with `NPM_CLIENT_TIMEOUT`)
 
 ### Bot challenge page ("checking your browser")
-- [ ] Lua JavaScript / proof-of-work challenge (OpenResty Lua is already in the base image): visitor solves it once, gets a signed cookie, then passes freely
+- [x] Lua JavaScript / proof-of-work challenge (OpenResty Lua is already in the base image): visitor solves it once, gets a signed cookie, then passes freely (`NPM_BOT_CHALLENGE`)
 - [ ] Only show it in "Under attack" mode or to IPs over the rate limit
 - [ ] Skip for verified search engines and for API/websocket paths (option)
 - [ ] Themed like the password lock page (section 2); can share the same cookie-signing code
@@ -508,7 +512,7 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 
 ### Automatic banning
 - [ ] **CrowdSec** integration (nginx Lua bouncer + CrowdSec agent reading `/data/logs/*`): shared blocklists plus auto-bans for scanners, brute force and floods
-- [ ] Simple built-in option without CrowdSec: Lua `lua_shared_dict` ban list for IPs that keep hitting limits, ban time configurable
+- [x] Simple built-in option without CrowdSec: Lua `lua_shared_dict` ban list for IPs that keep hitting limits, ban time configurable (`NPM_AUTOBAN`; one exploit probe bans with `NPM_BLOCK_SCANNERS`)
 - [ ] Fail2ban-friendly log format option, and docs for running fail2ban on the host
 - [ ] Banned IP list page in the UI with unban button
 
@@ -516,9 +520,9 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 - [x] **ModSecurity + OWASP Core Rule Set**: Off / Detect only / Block, paranoia level 1–4, scoped by host name with `NPM_WAF_HOSTS` (env vars; a per-host UI field is part of the Protection tab above)
 - [x] Rule exclusions: `/data/nginx/custom/modsecurity_before.conf` / `modsecurity_after.conf` (per path or host with `ctl:` rules; CRS plugins for Nextcloud/WordPress can be included there)
 - [ ] Replace or extend `block-exploits.conf` (old regexes, see section 8) with CRS
-- [ ] Block common scanner paths: `/.env`, `/.git`, `wp-admin` on non-WordPress hosts, `phpmyadmin`, `/cgi-bin`
-- [ ] Block bad/empty user agents and known vulnerability scanners (sqlmap, nikto, masscan, zgrab)
-- [ ] Block request methods the app doesn't use (`TRACE`, `TRACK`, `CONNECT`)
+- [x] Block common scanner paths: `/.env`, `/.git`, `wp-admin` on non-WordPress hosts, `phpmyadmin`, `/cgi-bin` (`NPM_BLOCK_SCANNERS`: secrets, VCS, exploit paths, dumps; not wp-admin/phpmyadmin/cgi-bin, which real sites use)
+- [x] Block bad/empty user agents and known vulnerability scanners (sqlmap, nikto, masscan, zgrab) (scanner tools and Log4Shell; empty user agents are allowed, many API clients send none)
+- [x] Block request methods the app doesn't use (`TRACE`, `TRACK`, `CONNECT`) (plus `DEBUG`)
 - [ ] Security headers preset: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, optional CSP
 - [x] GeoIP country block / allow per host (GeoIP2 module is already in the base image)
 

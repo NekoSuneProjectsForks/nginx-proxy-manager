@@ -17,6 +17,7 @@ fi
 . /etc/s6-overlay/s6-rc.d/prepare/20-paths.sh
 . /etc/s6-overlay/s6-rc.d/prepare/30-ownership.sh
 . /etc/s6-overlay/s6-rc.d/prepare/40-dynamic.sh
+. /etc/s6-overlay/s6-rc.d/prepare/44-geoip.sh
 # Remove stale generated allowlists when an operator disables the option.
 rm -f /etc/nginx/conf.d/include/admin-allow.conf
 . /etc/s6-overlay/s6-rc.d/prepare/45-admin-port.sh
