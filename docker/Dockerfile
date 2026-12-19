@@ -3,7 +3,7 @@
 
 # This file assumes that the frontend has been built using ./scripts/frontend-build
 
-ARG BASE_IMAGE=nginxproxymanager/nginx-full:certbot-node
+ARG BASE_IMAGE=ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node
 FROM nginxproxymanager/testca AS testca
 FROM $BASE_IMAGE
 
