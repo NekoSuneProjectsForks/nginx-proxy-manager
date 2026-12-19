@@ -3,6 +3,7 @@
 
 import { Model } from "objection";
 import db from "../db.js";
+import CredentialSafeModel from "./credential-safe.js";
 import { castJsonIfNeed, convertBoolFieldsToInt, convertIntFieldsToBool } from "../lib/helpers.js";
 import Certificate from "./certificate.js";
 import now from "./now_helper.js";
@@ -21,7 +22,7 @@ const boolFields = [
 	"http2_support",
 ];
 
-class RedirectionHost extends Model {
+class RedirectionHost extends CredentialSafeModel {
 	$beforeInsert() {
 		this.created_on = now();
 		this.modified_on = now();

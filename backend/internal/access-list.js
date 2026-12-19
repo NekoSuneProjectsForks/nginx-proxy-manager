@@ -1,16 +1,17 @@
 import fs from "node:fs";
-import batchflow from "batchflow";
+import { randomUUID } from "node:crypto";
 import _ from "lodash";
-import errs from "../lib/error.js";
-import { isValid, unsafeValueError } from "../lib/nginx-values.js";
-import { isMysql, isPostgres } from "../lib/config.js";
-import utils from "../lib/utils.js";
 import db from "../db.js";
+import { hashAccessPassword, renderHtpasswd } from "../lib/access-password.js";
+import { isMysql, isPostgres } from "../lib/config.js";
+import errs from "../lib/error.js";
+import utils from "../lib/utils.js";
 import { access as logger } from "../logger.js";
 import accessListModel from "../models/access_list.js";
 import accessListAuthModel from "../models/access_list_auth.js";
 import accessListClientModel from "../models/access_list_client.js";
 import proxyHostModel from "../models/proxy_host.js";
+import streamModel from "../models/stream.js";
 import internalAuditLog from "./audit-log.js";
 import internalNginx from "./nginx.js";
 
@@ -48,6 +49,14 @@ const getProxyHostsUsingAccessListInLocations = async (accessListId) => {
 	return (Array.isArray(result[0]) ? result[0] : result) || [];
 };
 
+// Streams using this access list, loaded with what stream.conf needs to render
+const getStreamsUsingAccessList = (accessListId) =>
+	streamModel
+		.query()
+		.where("is_deleted", 0)
+		.andWhere("access_list_id", accessListId)
+		.withGraphFetched("[certificate, access_list.[clients]]");
+
 const internalAccessList = {
 	/**
 	 * @param   {Access}  access
@@ -72,11 +81,13 @@ const internalAccessList = {
 		// Items
 		data.items.map((item) => {
 			promises.push(
-				accessListAuthModel.query().insert({
-					access_list_id: row.id,
-					username: item.username,
-					password: item.password,
-				}),
+				hashAccessPassword(item.password).then((password) =>
+					accessListAuthModel.query().insert({
+						access_list_id: row.id,
+						username: item.username,
+						password,
+					}),
+				),
 			);
 			return true;
 		});
@@ -156,11 +167,13 @@ const internalAccessList = {
 			data.items.map((item) => {
 				if (item.password) {
 					promises.push(
-						accessListAuthModel.query().insert({
-							access_list_id: data.id,
-							username: item.username,
-							password: item.password,
-						}),
+						hashAccessPassword(item.password).then((password) =>
+							accessListAuthModel.query().insert({
+								access_list_id: data.id,
+								username: item.username,
+								password,
+							}),
+						),
 					);
 				} else {
 					// This was supplied with an empty password, which means keep it but don't change the password
@@ -241,6 +254,12 @@ const internalAccessList = {
 			}
 		}
 
+		// Streams with this access list get its new IP rules too
+		const streams = await getStreamsUsingAccessList(data.id);
+		if (streams.length) {
+			await internalNginx.bulkGenerateConfigs("stream", streams);
+		}
+
 		await internalNginx.reload();
 		return internalAccessList.maskItems(freshRow);
 	},
@@ -267,7 +286,7 @@ const internalAccessList = {
 			.where("access_list.is_deleted", 0)
 			.andWhere("access_list.id", thisData.id)
 			.groupBy("access_list.id")
-			.allowGraph("[owner,items,clients,proxy_hosts.[certificate,access_list.[clients,items]]]")
+			.allowGraph("[owner,items,clients,proxy_hosts.[certificate,access_list.[clients,items]],streams]")
 			.first();
 
 		if (accessData.permission_visibility !== "all") {
@@ -312,8 +331,8 @@ const internalAccessList = {
 		}
 
 		// 1. update row to be deleted
-		// 2. update any proxy hosts that were using it (ignoring permissions)
-		// 3. reconfigure those hosts
+		// 2. update any proxy hosts and streams that were using it (ignoring permissions)
+		// 3. reconfigure those hosts and streams
 		// 4. audit log
 
 		// 1. update row to be deleted
@@ -352,6 +371,17 @@ const internalAccessList = {
 				.allowGraph(proxyHostModel.defaultAllowGraph)
 				.withGraphFetched("[owner, certificate, access_list.[clients,items]]");
 			await internalNginx.bulkGenerateConfigs("proxy_host", affectedHosts);
+		}
+
+		// Streams that used this list go back to no access list
+		const affectedStreams = await getStreamsUsingAccessList(row.id);
+		if (affectedStreams.length) {
+			await streamModel.query().where("access_list_id", row.id).patch({ access_list_id: 0 });
+			for (const st of affectedStreams) {
+				st.access_list_id = 0;
+				st.access_list = null;
+			}
+			await internalNginx.bulkGenerateConfigs("stream", affectedStreams);
 		}
 
 		await internalNginx.reload();
@@ -484,57 +514,13 @@ const internalAccessList = {
 
 		const htpasswdFile = internalAccessList.getFilename(list);
 
-		// 1. remove any existing access file
+		const contents = await renderHtpasswd(list.items);
+		const temp = `${htpasswdFile}.${randomUUID()}`;
 		try {
-			fs.unlinkSync(htpasswdFile);
-		} catch (_err) {
-			// do nothing
-		}
-
-		// 2. create empty access file
-		fs.writeFileSync(htpasswdFile, "", { encoding: "utf8" });
-
-		// 3. generate password for each user
-		if (list.items.length) {
-			await new Promise((resolve, reject) => {
-				batchflow(list.items)
-					.sequential()
-					.each((_i, item, next) => {
-						if (item.password?.length) {
-							// One "user:hash" line each; a ":" or line break in the name would corrupt the file
-							if (!isValid("accessUsername", item.username)) {
-								reject(unsafeValueError(`Access List #${list.id}: user name is not allowed`));
-								return;
-							}
-							logger.info(`Adding: ${item.username}`);
-
-							utils
-								.execFile("openssl", ["passwd", "-apr1", item.password])
-								.then((res) => {
-									try {
-										fs.appendFileSync(htpasswdFile, `${item.username}:${res}\n`, {
-											encoding: "utf8",
-										});
-									} catch (err) {
-										reject(err);
-									}
-									next();
-								})
-								.catch((err) => {
-									logger.error(err);
-									next(err);
-								});
-						}
-					})
-					.error((err) => {
-						logger.error(err);
-						reject(err);
-					})
-					.end((results) => {
-						logger.success(`Built Access file #${list.id} for: ${list.name}`);
-						resolve(results);
-					});
-			});
+			fs.writeFileSync(temp, contents, { flag: "wx" });
+			fs.renameSync(temp, htpasswdFile);
+		} finally {
+			fs.rmSync(temp, { force: true });
 		}
 	},
 };

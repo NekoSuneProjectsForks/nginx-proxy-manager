@@ -111,6 +111,12 @@ export type AccessListClient = {
 };
 
 export interface Certificate {
+	renewalStatus?: {
+		lastAttempt?: string | null;
+		lastSuccess?: string | null;
+		lastError?: string | null;
+		nextTry?: string | null;
+	} | null;
 	id: number;
 	createdOn: string;
 	modifiedOn: string;
@@ -159,6 +165,11 @@ export interface ProxyHost {
 	hstsEnabled: boolean;
 	hstsSubdomains: boolean;
 	trustForwardedProto: boolean;
+	// MB, 0 = global default
+	clientMaxBodySize: number;
+	// seconds, 0 = global default
+	proxyTimeout: number;
+	gzipMode: "inherit" | "on" | "off";
 	// Expansions:
 	owner?: User;
 	accessList?: AccessList;
@@ -221,9 +232,11 @@ export interface Stream {
 	meta: Record<string, any>;
 	enabled: boolean;
 	certificateId: number;
+	accessListId: number;
 	// Expansions:
 	owner?: User;
 	certificate?: Certificate;
+	accessList?: AccessList;
 }
 
 export interface Setting {

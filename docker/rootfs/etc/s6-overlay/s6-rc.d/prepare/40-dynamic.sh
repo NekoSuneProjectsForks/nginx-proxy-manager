@@ -14,3 +14,9 @@ if [ "$(is_true "${DISABLE_RESOLVER:-}")" = '0' ]; then
 		echo resolver "$(awk 'BEGIN{ORS=" "} $1=="nameserver" { sub(/%.*$/,"",$2); print ($2 ~ ":")? "["$2"]": $2}' /etc/resolv.conf) valid=10s;" > /etc/nginx/conf.d/include/resolvers.conf
 	fi
 fi
+
+# Apply the trust list before enabling the selected header.
+node --input-type=module -e '
+	import { realIpConfig } from "/app/lib/real-ip.js";
+	process.stdout.write(realIpConfig(process.env));
+' > /etc/nginx/conf.d/include/real-ip-header.conf

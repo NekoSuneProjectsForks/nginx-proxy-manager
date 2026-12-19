@@ -23,7 +23,10 @@
 		"locations",
 		"hsts_enabled",
 		"hsts_subdomains",
-		"trust_forwarded_proto"
+		"trust_forwarded_proto",
+		"client_max_body_size",
+		"gzip_mode",
+		"proxy_timeout"
 	],
 	"properties": {
 		"id": {
@@ -153,6 +156,25 @@
 			"type": "boolean",
 			"description": "Trust the forwarded headers",
 			"example": false
+		},
+		"client_max_body_size": {
+			"type": "integer",
+			"minimum": 0,
+			"maximum": 102400,
+			"description": "Largest upload/request body in MB. 0 uses the global default (2000 MB)",
+			"example": 0
+		},
+		"gzip_mode": {
+			"type": "string",
+			"enum": ["inherit", "on", "off"],
+			"description": "Inherit nginx compression settings, enable gzip for web assets or disable gzip on this host."
+		},
+		"proxy_timeout": {
+			"type": "integer",
+			"minimum": 0,
+			"maximum": 86400,
+			"description": "Seconds to wait for the upstream to send or receive data. 0 uses the global default (90)",
+			"example": 0
 		},
 		"certificate": {
 			"oneOf": [

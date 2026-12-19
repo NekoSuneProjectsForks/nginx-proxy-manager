@@ -5,6 +5,8 @@ import "vitest/config";
 import { execFile } from "node:child_process";
 
 const runLocaleScripts = () => {
+	// CI compiles locales before Vitest. Keep the dev server hooks out of tests.
+	if (process.env.VITEST) return;
 	execFile("yarn", ["locale-compile"], (error, stdout, _stderr) => {
 		if (error) {
 			throw error;
@@ -40,7 +42,7 @@ export default defineConfig({
 			},
 		},
 		react(),
-		checker({
+		!process.env.VITEST && checker({
 			// e.g. use TypeScript check
 			typescript: true,
 		}),

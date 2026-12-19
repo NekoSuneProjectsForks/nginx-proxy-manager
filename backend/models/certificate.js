@@ -74,7 +74,7 @@ class Certificate extends Model {
 	}
 
 	static get jsonAttributes() {
-		return ["domain_names", "meta"];
+		return ["domain_names", "meta", "renewal_status"];
 	}
 
 	static get relationMappings() {

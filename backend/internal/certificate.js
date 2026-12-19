@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
 import path from "path";
@@ -7,9 +8,12 @@ import moment from "moment";
 import { ProxyAgent } from "proxy-agent";
 import tempWrite from "temp-write";
 import dnsPlugins from "../certbot/dns-plugins.json" with { type: "json" };
+import { sendAlert } from "../lib/alerts.js";
 import { installPlugin } from "../lib/certbot.js";
 import { useLetsencryptServer, useLetsencryptStaging } from "../lib/config.js";
+import { dnsOptions, withDnsCredentials } from "../lib/dns-challenge.js";
 import error from "../lib/error.js";
+import { failedStatus, renewalMode, renewalSettings, renewalTime, withRenewalLock } from "../lib/renewal.js";
 import utils from "../lib/utils.js";
 import { debug, ssl as logger } from "../logger.js";
 import certificateModel from "../models/certificate.js";
@@ -19,6 +23,7 @@ import internalAuditLog from "./audit-log.js";
 import internalHost from "./host.js";
 import internalNginx from "./nginx.js";
 
+const schedule = renewalSettings(process.env);
 const letsencryptConfig = "/etc/letsencrypt.ini";
 const certbotCommand = "certbot";
 const certbotLogsDir = "/data/logs";
@@ -74,12 +79,20 @@ const certbotHints = [
 		// "Error determining zone_id: 9109 Invalid access token."
 		/: (6003|6111|9103|9109|10000) [A-Za-z]|Invalid request headers|Invalid access token|Authentication error/i,
 		() =>
-			"Cloudflare rejected the API token. Check the token value and that it has Zone > DNS > Edit for this domain's zone.",
+			"Cloudflare rejected the API token. Check the token value and that it has Zone > DNS > Edit and Zone > Zone > Read for every zone on this certificate.",
 		"cloudflare",
 	],
 	[
 		/NXDOMAIN|DNS problem/i,
 		() => "Let's Encrypt could not look up the domain. Check the DNS records of every domain on the certificate.",
+	],
+	[
+		/Network is unreachable|No route to host|Failed to establish a new connection|NameResolutionError/i,
+		() => "Certbot could not reach an external service. Check container DNS, outbound HTTPS and IPv4/IPv6 routing.",
+	],
+	[
+		/Incorrect TXT record|No TXT record found/i,
+		() => "Check the authoritative DNS zone and increase the DNS propagation wait before retrying.",
 	],
 	[
 		/Timeout during connect|Connection refused|Invalid response from/i,
@@ -164,9 +177,27 @@ const certbotFailureMessage = (stderr, dnsProvider, secrets) => {
  * @param   {String} [credentials]  The DNS credentials file contents, so its values are redacted from errors
  * @returns {Promise}
  */
-const runCertbot = async (args, opts, dnsProvider, credentials) => {
+// Certbot holds a global lock, so two runs at once (the hourly renewal timer and a manual
+// renew/request) fail with "Another instance of Certbot is already running" (#2048).
+// Every certbot call goes through this queue so they run one at a time.
+let certbotQueue = Promise.resolve();
+const queueCertbot = (fn) => {
+	const run = certbotQueue.then(fn, fn);
+	certbotQueue = run.catch(() => {});
+	return run;
+};
+
+const runCertbot = async (args, opts, dnsProvider, stored, file) => {
+	let credentials = stored;
 	try {
-		return await utils.execFile(certbotCommand, args, opts);
+		return await queueCertbot(() => {
+			const run = () => utils.execFile(certbotCommand, args, opts);
+			if (!file) return run();
+			return withDnsCredentials(file, dnsProvider, stored, (active) => {
+				credentials = active;
+				return run();
+			});
+		});
 	} catch (err) {
 		if (err instanceof error.CommandError) {
 			const secrets = credentialValues(credentials);
@@ -185,10 +216,62 @@ const omissions = () => {
 
 const internalCertificate = {
 	allowedSslFiles: ["certificate", "certificate_key", "intermediate_certificate"],
-	intervalTimeout: 1000 * 60 * 60, // 1 hour
+	intervalTimeout: schedule.intervalMs,
 	interval: null,
 	intervalProcessing: false,
-	renewBeforeExpirationBy: [30, "days"],
+
+	nextRenewal: async (certificate) => {
+		const expiry = moment(certificate.expires_on).valueOf();
+		const fallback = renewalTime(Number.NaN, expiry, schedule.leadDays);
+		if (!Number.isFinite(expiry)) return new Date(0);
+		// Read the leaf on upgrade too, when the stored next_try used a fixed window.
+		try {
+			const file = `${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`;
+			const leaf = new X509Certificate(await fs.promises.readFile(file));
+			return renewalTime(Date.parse(leaf.validFrom), Date.parse(leaf.validTo), schedule.leadDays);
+		} catch {
+			// Missing or unreadable files still need a renewal attempt and normal error reporting.
+			return fallback;
+		}
+	},
+
+	// Certificate id → { failures, nextAttempt, lastAlert } for automatic renewals
+	renewFailures: new Map(),
+
+	/**
+	 * A renewal worked: forget its failures and say so if it had been failing.
+	 */
+	onRenewSuccess: (certificate) => {
+		const state = internalCertificate.renewFailures.get(certificate.id);
+		internalCertificate.renewFailures.delete(certificate.id);
+		if (state) {
+			sendAlert(
+				`Certificate #${certificate.id} (${certificate.nice_name}) renewed after ${state.failures} failed attempt(s).`,
+			);
+		}
+	},
+
+	/**
+	 * A renewal failed: retry after 1h, 2h, 4h ... up to 24h, and alert on the first failure,
+	 * then at most once a day (or every run once the certificate has expired or is under 7 days).
+	 */
+	onRenewFailure: (certificate, err) => {
+		const prev = internalCertificate.renewFailures.get(certificate.id) || { failures: 0, lastAlert: 0 };
+		const failures = prev.failures + 1;
+		const waitHours = Math.min(2 ** (failures - 1), 24);
+		const state = { failures, nextAttempt: Date.now() + waitHours * 3600 * 1000, lastAlert: prev.lastAlert };
+		const expiresIn = moment(certificate.expires_on).diff(moment(), "days");
+		const urgent = expiresIn < 7;
+		if (failures === 1 || urgent || Date.now() - prev.lastAlert > 24 * 3600 * 1000) {
+			state.lastAlert = Date.now();
+			const when = expiresIn < 0 ? "has EXPIRED" : `expires in ${expiresIn} day(s)`;
+			sendAlert(
+				`Renewal failed for certificate #${certificate.id} (${certificate.nice_name}), which ${when}. Attempt ${failures}, next try in ${waitHours}h. Error: ${err?.message || err}`,
+			);
+		}
+		internalCertificate.renewFailures.set(certificate.id, state);
+		logger.warn(`Certificate #${certificate.id}: renewal failure ${failures}, next try in ${waitHours}h`);
+	},
 
 	initTimer: () => {
 		logger.info("Let's Encrypt Renewal Timer initialized");
@@ -206,16 +289,11 @@ const internalCertificate = {
 	processExpiringHosts: () => {
 		if (!internalCertificate.intervalProcessing) {
 			internalCertificate.intervalProcessing = true;
-			logger.info(
-				`Renewing SSL certs expiring within ${internalCertificate.renewBeforeExpirationBy[0]} ${internalCertificate.renewBeforeExpirationBy[1]} ...`,
-			);
-
-			const expirationThreshold = moment()
-				.add(internalCertificate.renewBeforeExpirationBy[0], internalCertificate.renewBeforeExpirationBy[1])
-				.format("YYYY-MM-DD HH:mm:ss");
+			logger.info(`Checking SSL certs expiring within ${schedule.leadDays} days ...`);
+			const expirationThreshold = moment().add(schedule.leadDays, "days").format("YYYY-MM-DD HH:mm:ss");
 
 			// Fetch all the letsencrypt certs from the db that will expire within the configured threshold
-			certificateModel
+			return certificateModel
 				.query()
 				.where("is_deleted", 0)
 				.andWhere("provider", "letsencrypt")
@@ -233,8 +311,17 @@ const internalCertificate = {
 					let renewed = 0;
 
 					certificates.forEach((certificate) => {
-						sequence = sequence.then(() =>
-							internalCertificate
+						// Back off after failures so a broken cert doesn't hit Let's Encrypt's
+						// failed-validation rate limit every hour
+						const state = internalCertificate.renewFailures.get(certificate.id);
+						const status = certificate.renewal_status;
+						const retry = state?.nextAttempt ?? (status?.last_error ? Date.parse(status.next_try) : 0);
+						if (Date.now() < retry) {
+							return;
+						}
+						sequence = sequence.then(async () => {
+							if ((await internalCertificate.nextRenewal(certificate)) > new Date()) return;
+							return internalCertificate
 								.renew(
 									{
 										can: () =>
@@ -252,8 +339,8 @@ const internalCertificate = {
 								.catch((err) => {
 									// Don't want to stop the train here, just log the error
 									logger.error(err.message);
-								}),
-						);
+								});
+						});
 					});
 
 					return sequence.then(() => {
@@ -283,76 +370,37 @@ const internalCertificate = {
 		data.owner_user_id = access.token.getUserId(1);
 
 		if (data.provider === "letsencrypt") {
-			data.nice_name = data.domain_names.join(", ");
+			// The label is VARCHAR(255). Never shorten the actual SAN list.
+			const label = data.domain_names.join(", ");
+			const chars = Array.from(label);
+			data.nice_name = chars.length > 255 ? `${chars.slice(0, 252).join("")}...` : label;
 		}
 
-		// this command really should clean up and delete the cert if it can't fully succeed
 		const certificate = await certificateModel.query().insertAndFetch(data);
 
-		try {
-			if (certificate.provider === "letsencrypt") {
-				// Request a new Cert from LE. Let the fun begin.
-
-				// 1. Find out any hosts that are using any of the hostnames in this cert
-				// 2. Disable them in nginx temporarily
-				// 3. Generate the LE config
-				// 4. Request cert
-				// 5. Remove LE config
-				// 6. Re-instate previously disabled hosts
-
-				// 1. Find out any hosts that are using any of the hostnames in this cert
-				const inUseResult = await internalHost.getHostsWithDomains(certificate.domain_names);
-
-				// 2. Disable them in nginx temporarily
-				await internalCertificate.disableInUseHosts(inUseResult);
-
-				const user = await userModel.query().where("is_deleted", 0).andWhere("id", data.owner_user_id).first();
-				if (!user?.email) {
-					throw new error.ValidationError(
-						"A valid email address must be set on your user account to use Let's Encrypt",
-					);
-				}
-
-				// With DNS challenge no config is needed, so skip 3 and 5.
-				if (certificate.meta?.dns_challenge) {
-					try {
-						await internalNginx.reload();
-						// 4. Request cert
-						await internalCertificate.requestLetsEncryptSslWithDnsChallenge(certificate, user.email);
-						await internalNginx.reload();
-						// 6. Re-instate previously disabled hosts
-						await internalCertificate.enableInUseHosts(inUseResult);
-					} catch (err) {
-						// In the event of failure, revert things and throw err back
-						await internalCertificate.enableInUseHosts(inUseResult);
-						await internalNginx.reload();
-						throw err;
-					}
-				} else {
-					// 3. Generate the LE config
-					try {
-						await internalNginx.generateLetsEncryptRequestConfig(certificate);
-						await internalNginx.reload();
-						setTimeout(() => {}, 5000);
-						// 4. Request cert
-						await internalCertificate.requestLetsEncryptSsl(certificate, user.email);
-						// 5. Remove LE config
-						await internalNginx.deleteLetsEncryptRequestConfig(certificate);
-						await internalNginx.reload();
-						// 6. Re-instate previously disabled hosts
-						await internalCertificate.enableInUseHosts(inUseResult);
-					} catch (err) {
-						// In the event of failure, revert things and throw err back
-						await internalNginx.deleteLetsEncryptRequestConfig(certificate);
-						await internalCertificate.enableInUseHosts(inUseResult);
-						await internalNginx.reload();
-						throw err;
-					}
-				}
-
-				// At this point, the letsencrypt cert should exist on disk.
-				// Lets get the expiry date from the file and update the row silently
+		if (certificate.provider === "letsencrypt") {
+			// Until issuance finishes this new row has a placeholder expiry. An
+			// hourly scan must not try to renew it or compete for its DNS file.
+			return withRenewalLock(certificate.id, async () => {
 				try {
+					const user = await userModel
+						.query()
+						.where("is_deleted", 0)
+						.andWhere("id", data.owner_user_id)
+						.first();
+					if (!user?.email) {
+						throw new error.ValidationError(
+							"A valid email address must be set on your user account to use Let's Encrypt",
+						);
+					}
+
+					if (certificate.meta?.dns_challenge) {
+						// DNS-01 never needs an HTTP challenge server or a change to live traffic.
+						await internalCertificate.requestLetsEncryptSslWithDnsChallenge(certificate, user.email);
+					} else {
+						await internalCertificate.issueHttpCertificate(certificate, user.email);
+					}
+
 					const certInfo = await internalCertificate.getCertificateInfoFromFile(
 						`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
 					);
@@ -360,27 +408,24 @@ const internalCertificate = {
 						.query()
 						.patchAndFetchById(certificate.id, {
 							expires_on: moment(certInfo.dates.to, "X").format("YYYY-MM-DD HH:mm:ss"),
+							renewal_status: {
+								next_try: renewalTime(
+									certInfo.dates.from * 1000,
+									certInfo.dates.to * 1000,
+									schedule.leadDays,
+								).toISOString(),
+							},
 						})
 						.then(utils.omitRow(omissions()));
 
-					// Add cert data for audit log
-					savedRow.meta = _.assign({}, savedRow.meta, {
-						letsencrypt_certificate: certInfo,
-					});
-
+					savedRow.meta = _.assign({}, savedRow.meta, { letsencrypt_certificate: certInfo });
 					await internalCertificate.addCreatedAuditLog(access, certificate.id, savedRow);
-
 					return savedRow;
 				} catch (err) {
-					// Delete the certificate from the database if it was not created successfully
 					await certificateModel.query().deleteById(certificate.id);
 					throw err;
 				}
-			}
-		} catch (err) {
-			// Delete the certificate here. This is a hard delete, since it never existed properly
-			await certificateModel.query().deleteById(certificate.id);
-			throw err;
+			});
 		}
 
 		data.meta = _.assign({}, data.meta || {}, certificate.meta);
@@ -389,6 +434,24 @@ const internalCertificate = {
 		await internalCertificate.addCreatedAuditLog(access, certificate.id, utils.omitRow(omissions())(data));
 
 		return utils.omitRow(omissions())(certificate);
+	},
+
+	issueHttpCertificate: async (certificate, email) => {
+		const hosts = await internalHost.getHostsWithDomains(certificate.domain_names);
+		try {
+			await internalCertificate.disableInUseHosts(hosts);
+			await internalNginx.generateLetsEncryptRequestConfig(certificate);
+			await internalNginx.reload();
+			await internalCertificate.requestLetsEncryptSsl(certificate, email);
+		} finally {
+			// Restore the real hosts BEFORE the final reload on both success and failure.
+			try {
+				await internalNginx.deleteLetsEncryptRequestConfig(certificate);
+			} finally {
+				await internalCertificate.enableInUseHosts(hosts);
+				await internalNginx.reload();
+			}
+		}
 	},
 
 	addCreatedAuditLog: async (access, certificate_id, meta) => {
@@ -559,64 +622,68 @@ const internalCertificate = {
 	 */
 	delete: async (access, data) => {
 		await access.can("certificates:delete", data.id);
-		const hostRelations = ["proxy_hosts", "redirection_hosts", "dead_hosts", "streams"];
-		const row = await internalCertificate.get(access, { id: data.id, expand: hostRelations });
+		return withRenewalLock(data.id, async () => {
+			const hostRelations = ["proxy_hosts", "redirection_hosts", "dead_hosts", "streams"];
+			const row = await internalCertificate.get(access, { id: data.id, expand: hostRelations });
 
-		if (!row?.id) {
-			throw new error.ItemNotFoundError(data.id);
-		}
+			if (!row?.id) {
+				throw new error.ItemNotFoundError(data.id);
+			}
 
-		// A certificate that hosts still use can't be deleted: their rendered configs include its
-		// files, and revoking it would leave them serving a revoked certificate. Hosts may belong
-		// to other users, so only counts are reported.
-		const labels = {
-			proxy_hosts: "proxy host",
-			redirection_hosts: "redirection host",
-			dead_hosts: "404 host",
-			streams: "stream",
-		};
-		const usage = hostRelations
-			.map((rel) => ({ rel, count: row[rel]?.length || 0 }))
-			.filter((u) => u.count > 0)
-			.map((u) => `${u.count} ${labels[u.rel]}${u.count === 1 ? "" : "s"}`);
-		if (usage.length) {
-			throw new error.ValidationError(
-				`Certificate is in use by ${usage.join(", ")}. Remove it from them before deleting it.`,
-			);
-		}
-		for (const rel of hostRelations) {
-			delete row[rel];
-		}
-
-		await certificateModel.query().where("id", row.id).patch({
-			is_deleted: 1,
-		});
-
-		// Add to audit log
-		row.meta = internalCertificate.cleanMeta(row.meta);
-
-		await internalAuditLog.add(access, {
-			action: "deleted",
-			object_type: "certificate",
-			object_id: row.id,
-			meta: _.omit(row, omissions()),
-		});
-
-		if (row.provider === "letsencrypt") {
-			// Revoke the cert. Errors are logged by revokeLetsEncryptSsl.
-			await internalCertificate.revokeLetsEncryptSsl(row);
-			// Certbot leaves the files behind when it can't revoke (e.g. a broken renewal config),
-			// so remove them either way. No host uses them; that was checked above.
-			// The row is already deleted and audited, so leftover files are logged, not thrown:
-			// an error here would report a completed delete as failed, and a retry would 404.
-			const leftover = internalCertificate.removeLetsEncryptFiles(row.id);
-			if (leftover.length) {
-				logger.warn(
-					`Certificate #${row.id} was deleted, but these files could not be removed and should be deleted by hand: ${leftover.join(", ")}`,
+			// A certificate that hosts still use can't be deleted: their rendered configs include its
+			// files, and revoking it would leave them serving a revoked certificate. Hosts may belong
+			// to other users, so only counts are reported.
+			const labels = {
+				proxy_hosts: "proxy host",
+				redirection_hosts: "redirection host",
+				dead_hosts: "404 host",
+				streams: "stream",
+			};
+			const usage = hostRelations
+				.map((rel) => ({ rel, count: row[rel]?.length || 0 }))
+				.filter((u) => u.count > 0)
+				.map((u) => `${u.count} ${labels[u.rel]}${u.count === 1 ? "" : "s"}`);
+			if (usage.length) {
+				throw new error.ValidationError(
+					`Certificate is in use by ${usage.join(", ")}. Remove it from them before deleting it.`,
 				);
 			}
-		}
-		return true;
+			for (const rel of hostRelations) {
+				delete row[rel];
+			}
+
+			await certificateModel.query().where("id", row.id).patch({
+				is_deleted: 1,
+			});
+
+			internalCertificate.renewFailures.delete(row.id);
+
+			// Add to audit log
+			row.meta = internalCertificate.cleanMeta(row.meta);
+
+			await internalAuditLog.add(access, {
+				action: "deleted",
+				object_type: "certificate",
+				object_id: row.id,
+				meta: _.omit(row, omissions()),
+			});
+
+			if (row.provider === "letsencrypt") {
+				// Revoke the cert. Errors are logged by revokeLetsEncryptSsl.
+				await internalCertificate.revokeLetsEncryptSsl(row);
+				// Certbot leaves the files behind when it can't revoke (e.g. a broken renewal config),
+				// so remove them either way. No host uses them; that was checked above.
+				// The row is already deleted and audited, so leftover files are logged, not thrown:
+				// an error here would report a completed delete as failed, and a retry would 404.
+				const leftover = internalCertificate.removeLetsEncryptFiles(row.id);
+				if (leftover.length) {
+					logger.warn(
+						`Certificate #${row.id} was deleted, but these files could not be removed and should be deleted by hand: ${leftover.join(", ")}`,
+					);
+				}
+			}
+			return true;
+		});
 	},
 
 	/**
@@ -680,6 +747,12 @@ const internalCertificate = {
 		const r = await query.then(utils.omitRows(omissions()));
 		for (let i = 0; i < r.length; i++) {
 			r[i] = internalCertificate.cleanExpansions(r[i]);
+			if (r[i].provider === "letsencrypt" && !r[i].renewal_status?.last_error) {
+				r[i].renewal_status = {
+					...r[i].renewal_status,
+					next_try: (await internalCertificate.nextRenewal(r[i])).toISOString(),
+				};
+			}
 		}
 		return r;
 	},
@@ -707,7 +780,8 @@ const internalCertificate = {
 	 * @returns {Promise}
 	 */
 	writeCustomCert: async (certificate) => {
-		logger.info("Writing Custom Certificate:", certificate);
+		// Never log the certificate object: meta holds the private key (#5545)
+		logger.info(`Writing Custom Certificate #${certificate.id}`);
 
 		const dir = `/data/custom_ssl/npm-${certificate.id}`;
 
@@ -989,7 +1063,7 @@ const internalCertificate = {
 				const match = regex.exec(str.trim());
 
 				if (match && typeof match[2] !== "undefined") {
-					const date = Number.parseInt(moment(match[2], "MMM DD HH:mm:ss YYYY z").format("X"), 10);
+					const date = Number.parseInt(moment.utc(match[2], "MMM DD HH:mm:ss YYYY z").format("X"), 10);
 
 					if (match[1].toLowerCase() === "notbefore") {
 						validFrom = date;
@@ -1094,19 +1168,16 @@ const internalCertificate = {
 	 * @returns {Promise}
 	 */
 	requestLetsEncryptSslWithDnsChallenge: async (certificate, email) => {
+		if (!certificate.meta.dns_provider_credentials?.trim() && certificate.meta.dns_provider !== "route53") {
+			throw new error.ValidationError("DNS credentials are required to issue a certificate");
+		}
 		await installPlugin(certificate.meta.dns_provider);
 		const dnsPlugin = dnsPlugins[certificate.meta.dns_provider];
 		logger.info(
 			`Requesting LetsEncrypt certificates via ${dnsPlugin.name} for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
 		);
 
-		const credentialsLocation = `/etc/letsencrypt/credentials/credentials-${certificate.id}`;
-		fs.mkdirSync("/etc/letsencrypt/credentials", { recursive: true });
-		fs.writeFileSync(credentialsLocation, certificate.meta.dns_provider_credentials, { mode: 0o600 });
-
-		// Whether the plugin has a --<name>-credentials argument
-		const hasConfigArg = certificate.meta.dns_provider !== "route53";
-
+		const credentialsLocation = internalCertificate.getCredentialsPath(certificate.id);
 		const args = [
 			"certonly",
 			"-n", // non-interactive
@@ -1129,16 +1200,7 @@ const internalCertificate = {
 			dnsPlugin.full_plugin_name,
 		];
 
-		if (hasConfigArg) {
-			args.push(`--${dnsPlugin.full_plugin_name}-credentials`, credentialsLocation);
-		}
-		// The route53 plugin waits for the change through the AWS API and has no propagation option
-		if (certificate.meta.propagation_seconds !== undefined && certificate.meta.dns_provider !== "route53") {
-			args.push(
-				`--${dnsPlugin.full_plugin_name}-propagation-seconds`,
-				certificate.meta.propagation_seconds.toString(),
-			);
-		}
+		args.push(...dnsOptions(certificate.meta, credentialsLocation));
 
 		// Add key-type parameter if specified
 		if (certificate.meta?.key_type) {
@@ -1150,30 +1212,13 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
-		try {
-			const result = await runCertbot(
-				args,
-				adds.opts,
-				certificate.meta.dns_provider,
-				certificate.meta.dns_provider_credentials,
-			);
-			logger.info(result);
-			return result;
-		} finally {
-			// Remove the credentials file whether certbot succeeded or failed.
-			//
-			// This cleanup used to sit in a catch block, so it only ran when issuance FAILED.
-			// A certificate that issued successfully left its DNS provider API credentials in
-			// /etc/letsencrypt/credentials for the entire life of that certificate. Nothing
-			// reads the file between certbot runs, so there is no reason to keep it:
-			// renewLetsEncryptSslWithDnsChallenge() writes it again immediately before each
-			// renewal.
-			//
-			// unlink is fire-and-forget with an empty callback. If the file is already gone
-			// that is the end state we wanted anyway, and a missing file must never turn a
-			// successful issuance into a failure.
-			fs.unlink(credentialsLocation, () => {});
-		}
+		return runCertbot(
+			args,
+			adds.opts,
+			certificate.meta.dns_provider,
+			certificate.meta.dns_provider_credentials,
+			credentialsLocation,
+		);
 	},
 
 	/**
@@ -1185,41 +1230,67 @@ const internalCertificate = {
 	renew: async (access, data, options = {}) => {
 		const reload = options.reload !== false;
 		await access.can("certificates:update", data);
-		const certificate = await internalCertificate.get(access, data);
+		return withRenewalLock(data.id, async () => {
+			const certificate = await internalCertificate.get(access, data);
 
-		if (certificate.provider === "letsencrypt") {
+			if (certificate.provider !== "letsencrypt") {
+				throw new error.ValidationError("Only Let's Encrypt certificates can be renewed");
+			}
+			const dryRun = options.dryRun === true;
+			if (dryRun && useLetsencryptServer() !== null) {
+				throw new error.ValidationError("Dry runs require the default Let's Encrypt staging server");
+			}
+
 			const renewMethod = certificate.meta.dns_challenge
 				? internalCertificate.renewLetsEncryptSslWithDnsChallenge
 				: internalCertificate.renewLetsEncryptSsl;
+			if (dryRun) {
+				await renewMethod(certificate, true);
+				return certificate;
+			}
 
-			await renewMethod(certificate);
-			const certInfo = await internalCertificate.getCertificateInfoFromFile(
-				`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
-			);
+			const attempt = new Date().toISOString();
+			let updated;
+			try {
+				await renewMethod(certificate, false);
+				const info = await internalCertificate.getCertificateInfoFromFile(
+					`${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`,
+				);
+				const expiry = moment(info.dates.to, "X");
+				updated = await certificateModel.query().patchAndFetchById(certificate.id, {
+					expires_on: expiry.format("YYYY-MM-DD HH:mm:ss"),
+					renewal_status: {
+						last_attempt: attempt,
+						last_success: new Date().toISOString(),
+						last_error: null,
+						next_try: renewalTime(
+							info.dates.from * 1000,
+							expiry.valueOf(),
+							schedule.leadDays,
+						).toISOString(),
+					},
+				});
+			} catch (err) {
+				internalCertificate.onRenewFailure(certificate, err);
+				const state = internalCertificate.renewFailures.get(certificate.id);
+				await certificateModel.query().patchAndFetchById(certificate.id, {
+					renewal_status: failedStatus(certificate.renewal_status, attempt, err, state.nextAttempt),
+				});
+				throw err;
+			}
 
-			const updatedCertificate = await certificateModel.query().patchAndFetchById(certificate.id, {
-				expires_on: moment(certInfo.dates.to, "X").format("YYYY-MM-DD HH:mm:ss"),
-			});
-
-			// Add to audit log
+			internalCertificate.onRenewSuccess(certificate);
+			// The raw model includes DNS credentials. Never return or audit that object.
+			const result = utils.omitRow(omissions())(updated);
+			if (reload) await internalCertificate.reloadAfterRenew();
 			await internalAuditLog.add(access, {
 				action: "renewed",
 				object_type: "certificate",
-				object_id: updatedCertificate.id,
-				meta: updatedCertificate,
+				object_id: certificate.id,
+				meta: result,
 			});
-
-			// The renewal has succeeded and been recorded at this point. A reload failure
-			// (e.g. an unrelated host's config is broken) must not turn it into an error;
-			// nginx picks the new files up on the next successful reload.
-			if (reload) {
-				await internalCertificate.reloadAfterRenew();
-			}
-
-			return updatedCertificate;
-		}
-
-		throw new error.ValidationError("Only Let'sEncrypt certificates can be renewed");
+			return result;
+		});
 	},
 
 	/**
@@ -1241,14 +1312,14 @@ const internalCertificate = {
 	 * @param   {Object}  certificate   the certificate row
 	 * @returns {Promise}
 	 */
-	renewLetsEncryptSsl: async (certificate) => {
+	renewLetsEncryptSsl: async (certificate, dryRun = false) => {
 		logger.info(
 			`Renewing LetsEncrypt certificates for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
 		);
 
 		const args = [
 			"renew",
-			"--force-renewal",
+			renewalMode(dryRun),
 			"--config",
 			letsencryptConfig,
 			"--work-dir",
@@ -1282,7 +1353,7 @@ const internalCertificate = {
 	 * @param   {Object}  certificate   the certificate row
 	 * @returns {Promise}
 	 */
-	renewLetsEncryptSslWithDnsChallenge: async (certificate) => {
+	renewLetsEncryptSslWithDnsChallenge: async (certificate, dryRun = false) => {
 		const dnsPlugin = dnsPlugins[certificate.meta.dns_provider];
 		if (!dnsPlugin) {
 			throw Error(`Unknown DNS provider '${certificate.meta.dns_provider}'`);
@@ -1292,46 +1363,14 @@ const internalCertificate = {
 			`Renewing LetsEncrypt certificates via ${dnsPlugin.name} for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
 		);
 
-		// certbot reads the DNS credentials back from the path recorded in the renewal config
-		// it wrote at issuance time, for example:
-		//
-		//     authenticator = dns-cloudflare
-		//     dns_cloudflare_credentials = /etc/letsencrypt/credentials/credentials-27
-		//
-		// so the file has to be present for the duration of this run. Write it here and remove
-		// it again below rather than leaving it on disk between renewals.
-		//
-		// Leaving it is an avoidable exposure. Anything running as root - a compromised
-		// process, a script, malware - can read the token and use it to issue valid Let's
-		// Encrypt certificates for the domain. Those certificates are genuinely trusted, so
-		// traffic presented with them passes TLS inspection, IDS/IPS and DLP that would
-		// otherwise flag it, and an exfiltration path built on them looks like ordinary
-		// HTTPS. The exposure window should be one certbot run, not the life of the
-		// certificate.
-		//
-		// The value is not on the certificate object we were handed: renew() sources that from
-		// internalCertificate.get(), which pipes the row through utils.omitRow(omissions()) so
-		// meta.dns_provider_credentials can never travel out over the API. Read the row from
-		// the model directly to get at it.
-		const row = await certificateModel.query().where("id", certificate.id).first();
-		const credentials = row?.meta?.dns_provider_credentials;
-		const credentialsLocation = `/etc/letsencrypt/credentials/credentials-${certificate.id}`;
-
-		if (credentials) {
-			fs.mkdirSync("/etc/letsencrypt/credentials", { recursive: true });
-			fs.writeFileSync(credentialsLocation, credentials, { mode: 0o600 });
-		} else {
-			// Nothing stored to write. A certificate issued under the previous behaviour may
-			// still have its file on disk; leave it be and let certbot decide. Throwing here
-			// would break a renewal that would otherwise have succeeded.
-			logger.warn(
-				`No stored DNS credentials for Cert #${certificate.id}; relying on any existing ${credentialsLocation}`,
-			);
-		}
+		// API rows omit credentials. Refresh from storage for every renewal and dry run.
+		const row = await certificateModel.query().where({ id: certificate.id, is_deleted: 0 }).first();
+		if (!row) throw new error.ItemNotFoundError(certificate.id);
+		const credentialsLocation = internalCertificate.getCredentialsPath(certificate.id);
 
 		const args = [
 			"renew",
-			"--force-renewal",
+			renewalMode(dryRun),
 			"--config",
 			letsencryptConfig,
 			"--work-dir",
@@ -1346,7 +1385,7 @@ const internalCertificate = {
 			"--no-random-sleep-on-renew",
 		];
 
-		// Add key-type parameter if specified
+		args.push(...dnsOptions(row.meta, credentialsLocation));
 		if (certificate.meta?.key_type) {
 			args.push("--key-type", certificate.meta.key_type);
 		}
@@ -1356,19 +1395,13 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
-		try {
-			const result = await runCertbot(args, adds.opts, certificate.meta.dns_provider, credentials);
-			logger.info(result);
-			return result;
-		} finally {
-			// Only clean up a file we put there ourselves. If `credentials` came back empty we
-			// wrote nothing, and an older file left on disk by the previous behaviour is the
-			// only thing keeping that certificate renewable - deleting it would break the next
-			// run for no gain.
-			if (credentials) {
-				fs.unlink(credentialsLocation, () => {});
-			}
-		}
+		return runCertbot(
+			args,
+			adds.opts,
+			row.meta.dns_provider,
+			row.meta.dns_provider_credentials,
+			credentialsLocation,
+		);
 	},
 
 	/**
@@ -1401,7 +1434,6 @@ const internalCertificate = {
 
 		try {
 			const result = await runCertbot(args, adds.opts);
-			await utils.exec(`rm -f '/etc/letsencrypt/credentials/credentials-${certificate.id}' || true`);
 			logger.info(result);
 			return result;
 		} catch (err) {
@@ -1606,7 +1638,7 @@ const internalCertificate = {
 		// inheriting the process env
 		const opts = {};
 		if (certificate_id && dns_provider === "route53") {
-			opts.env = process.env;
+			opts.env = { ...process.env };
 			opts.env.AWS_CONFIG_FILE = `/etc/letsencrypt/credentials/credentials-${certificate_id}`;
 		}
 
@@ -1616,6 +1648,8 @@ const internalCertificate = {
 
 		return { args: args, opts: opts };
 	},
+
+	getCredentialsPath: (id) => `/etc/letsencrypt/credentials/credentials-${id}`,
 
 	getLiveCertPath: (certificateId) => {
 		return `/etc/letsencrypt/live/npm-${certificateId}`;

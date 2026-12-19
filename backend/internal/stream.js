@@ -9,7 +9,45 @@ import internalHost from "./host.js";
 import internalNginx from "./nginx.js";
 
 const omissions = () => {
-	return ["is_deleted", "owner.is_deleted", "certificate.is_deleted"];
+	return ["is_deleted", "owner.is_deleted", "certificate.is_deleted", "access_list.is_deleted"];
+};
+
+const isOn = (v) => v === true || v === 1 || v === "1";
+
+/**
+ * Refuses an incoming port nginx couldn't listen on: NPM's own ports, or a port another
+ * stream already uses for the same protocol. Before, saving such a stream "worked" but
+ * nginx then failed to bind and every host stopped reloading.
+ *
+ * @param {Object} stream   merged stream data (incoming_port, tcp_forwarding, udp_forwarding)
+ * @param {Number} [ownId]  the stream being updated, so it doesn't clash with itself
+ */
+const assertIncomingPortFree = async (stream, ownId) => {
+	const port = Number.parseInt(stream.incoming_port, 10);
+	if (!port) {
+		return;
+	}
+	const tcp = isOn(stream.tcp_forwarding);
+	const udp = isOn(stream.udp_forwarding);
+	const adminPort = Number.parseInt(process.env.NPM_ADMIN_PORT || "81", 10) || 81;
+	const reserved = { 80: "HTTP", 443: "HTTPS", [adminPort]: "the admin UI", 3000: "the NPM backend" };
+	// 443/udp is only taken when HTTP/3 is used, so only TCP clashes with the reserved ports
+	if (tcp && reserved[port]) {
+		throw new errs.ValidationError(`Port ${port} is used by ${reserved[port]} and can't be used for a TCP stream.`);
+	}
+	const others = await streamModel
+		.query()
+		.where("is_deleted", 0)
+		.andWhere("incoming_port", port)
+		.modify((qb) => {
+			if (ownId) {
+				qb.whereNot("id", ownId);
+			}
+		});
+	const clash = others.find((o) => (tcp && isOn(o.tcp_forwarding)) || (udp && isOn(o.udp_forwarding)));
+	if (clash) {
+		throw new errs.ValidationError(`Port ${port} is already used by stream #${clash.id} for the same protocol.`);
+	}
 };
 
 const internalStream = {
@@ -27,8 +65,8 @@ const internalStream = {
 
 		return access
 			.can("streams:create", data)
-			.then((/*access_data*/) => {
-				// TODO: At this point the existing ports should have been checked
+			.then(async (/*access_data*/) => {
+				await assertIncomingPortFree(data);
 				data.owner_user_id = access.token.getUserId(1);
 
 				if (typeof data.meta === "undefined") {
@@ -62,7 +100,7 @@ const internalStream = {
 				// re-fetch with cert
 				return internalStream.get(access, {
 					id: row.id,
-					expand: ["certificate", "owner"],
+					expand: ["certificate", "owner", "access_list.clients"],
 				});
 			})
 			.then((row) => {
@@ -103,10 +141,10 @@ const internalStream = {
 		return access
 			.can("streams:update", thisData.id)
 			.then((/*access_data*/) => {
-				// TODO: at this point the existing streams should have been checked
 				return internalStream.get(access, { id: thisData.id });
 			})
-			.then((row) => {
+			.then(async (row) => {
+				await assertIncomingPortFree(_.assign({}, row, thisData), row.id);
 				if (row.id !== thisData.id) {
 					// Sanity check that something crazy hasn't happened
 					throw new errs.InternalValidationError(
@@ -159,12 +197,14 @@ const internalStream = {
 					});
 			})
 			.then(() => {
-				return internalStream.get(access, { id: thisData.id, expand: ["owner", "certificate"] }).then((row) => {
-					return internalNginx.configure(streamModel, "stream", row).then((new_meta) => {
-						row.meta = new_meta;
-						return _.omit(internalHost.cleanRowCertificateMeta(row), omissions());
+				return internalStream
+					.get(access, { id: thisData.id, expand: ["owner", "certificate", "access_list.clients"] })
+					.then((row) => {
+						return internalNginx.configure(streamModel, "stream", row).then((new_meta) => {
+							row.meta = new_meta;
+							return _.omit(internalHost.cleanRowCertificateMeta(row), omissions());
+						});
 					});
-				});
 			});
 	},
 
@@ -270,7 +310,7 @@ const internalStream = {
 			.then(() => {
 				return internalStream.get(access, {
 					id: data.id,
-					expand: ["certificate", "owner"],
+					expand: ["certificate", "owner", "access_list.clients"],
 				});
 			})
 			.then((row) => {

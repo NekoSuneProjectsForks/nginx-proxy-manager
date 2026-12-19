@@ -44,33 +44,27 @@ export function SSLCertificateField({
 }: Props) {
 	const { locale } = useLocaleState();
 	const { isLoading, isError, error, data } = useCertificates();
-	const { values, setFieldValue } = useFormikContext();
-	const v: any = values || {};
+	const { setValues } = useFormikContext<Record<string, any>>();
 
 	const handleChange = (newValue: any, _actionMeta: ActionMeta<CertOption>) => {
-		setFieldValue(name, newValue?.value);
-		const {
-			sslForced,
-			http2Support,
-			hstsEnabled,
-			hstsSubdomains,
-			dnsChallenge,
-			dnsProvider,
-			dnsProviderCredentials,
-			propagationSeconds,
-		} = v;
-		if (forHttp && !newValue?.value) {
-			sslForced && setFieldValue("sslForced", false);
-			http2Support && setFieldValue("http2Support", false);
-			hstsEnabled && setFieldValue("hstsEnabled", false);
-			hstsSubdomains && setFieldValue("hstsSubdomains", false);
-		}
-		if (newValue?.value !== "new") {
-			dnsChallenge && setFieldValue("dnsChallenge", undefined);
-			dnsProvider && setFieldValue("dnsProvider", undefined);
-			dnsProviderCredentials && setFieldValue("dnsProviderCredentials", undefined);
-			propagationSeconds && setFieldValue("propagationSeconds", undefined);
-		}
+		setValues((current) => {
+			const next = { ...current, [name]: newValue?.value ?? 0 };
+			if (forHttp && !next[name]) {
+				next.sslForced = false;
+				next.http2Support = false;
+				next.hstsEnabled = false;
+				next.hstsSubdomains = false;
+			}
+			// These fields belong to a pending certificate request, not the selected host.
+			if (current[name] === "new" && next[name] !== "new" && current.meta) {
+				next.meta = { ...current.meta };
+				delete next.meta.dnsChallenge;
+				delete next.meta.dnsProvider;
+				delete next.meta.dnsProviderCredentials;
+				delete next.meta.propagationSeconds;
+			}
+			return next;
+		});
 	};
 
 	const options: CertOption[] =
@@ -116,7 +110,8 @@ export function SSLCertificateField({
 						<Select
 							className="react-select-container"
 							classNamePrefix="react-select"
-							defaultValue={options.find((o) => o.value === field.value) || options[0]}
+							inputId={id}
+							value={options.find((o) => o.value === (field.value ?? 0)) ?? null}
 							options={options}
 							components={{ Option }}
 							styles={{

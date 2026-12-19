@@ -192,7 +192,7 @@ const cases = {
 	},
 	streamHost: {
 		valid: ["example.com", "1.2.3.4", "::1", "backend.internal"],
-		injections: ["a.com:80; } server { listen 9999", "a.com;\nlisten 1"],
+		injections: ['a.com"; listen 1; set $x "', "a.com:80; } server { listen 9999", "a.com;\nlisten 1"],
 		rejected: ["a.com/x", "$host", "a b", "a.com#"],
 	},
 	domainName: {
@@ -401,6 +401,18 @@ describe("rendered templates", () => {
 		ipv6: true,
 		[field]: v,
 	});
+	it("only explicit gzip modes override inherited proxy compression", async () => {
+		const renderMode = (value) => render("proxy_host.conf", proxyCtx("gzip_mode")(value));
+		for (const value of [undefined, "inherit", "off; return 200;"]) {
+			assert.doesNotMatch(await renderMode(value), /gzip/);
+		}
+		const on = await renderMode("on");
+		assert.match(on, /gzip on;/);
+		assert.match(on, /gzip_types .*application\/json .*image\/svg\+xml;/);
+		const off = await renderMode("off");
+		assert.match(off, /gzip off;/);
+		assert.doesNotMatch(off, /gzip_types/);
+	});
 	const redirectCtx = (v) => ({
 		enabled: true,
 		id: 1,
@@ -435,16 +447,23 @@ describe("rendered templates", () => {
 	};
 
 	// [template, context builder, plain value (or builder), injections that apply to it]
+	const quoted = (name) => cases[name].injections.filter((v) => v.includes('"'));
+	const literalHost = (v) => ({ ...locationCtx("forward_host")(v), forward_path: "/x" });
+	const rewritePath = (v) => ({ ...locationCtx("forward_path")(v), runtime_rewrite_prefix: "/api" });
 	const targets = {
 		locationPath: [["_location.conf", locationCtx("path"), plainPath]],
 		forwardHost: [
-			["_location.conf", locationCtx("forward_host"), "backend"],
+			["_location.conf", locationCtx("forward_host"), "backend", quoted("forwardHost")],
+			["_location.conf", literalHost, "backend"],
 			// Rendered inside double quotes here, so only a quote can break out
 			["proxy_host.conf", proxyCtx("forward_host"), "backend", ['a"; return 200; set $x "', 'a" ; } server { "']],
 		],
-		forwardPath: [["_location.conf", locationCtx("forward_path"), "/x"]],
+		forwardPath: [
+			["_location.conf", locationCtx("forward_path"), "/x"],
+			["_location.conf", rewritePath, "/x"],
+		],
 		redirectDomain: [["redirection_host.conf", redirectCtx, "example.org"]],
-		streamHost: [["stream.conf", streamCtx, "backend"]],
+		streamHost: [["stream.conf", streamCtx, "backend", quoted("streamHost")]],
 		domainName: [["proxy_host.conf", (v) => proxyCtx("domain_names")([v]), "example.com"]],
 		clientAddress: [["_access.conf", accessCtx, "10.0.0.1"]],
 	};
@@ -454,7 +473,7 @@ describe("rendered templates", () => {
 			const plainFor = (v) => (typeof plain === "function" ? plain(v) : plain);
 			it(`${file} ${name}: accepted values keep the statement structure`, async () => {
 				for (const v of cases[name].valid) {
-					if (v === "" && name !== "forwardPath") continue;
+					if (v === "") continue; // Empty paths have a dedicated no-URI branch below.
 					// generateConfig brackets IPv6 stream hosts before rendering
 					const value = name === "streamHost" && v.includes(":") ? `[${v}]` : v;
 					assert.ok(
@@ -475,6 +494,26 @@ describe("rendered templates", () => {
 			});
 		}
 	}
+
+	it("keeps separators inside the quoted DNS target in locations and both stream blocks", async () => {
+		for (const v of cases.forwardHost.injections.filter((value) => !value.includes('"'))) {
+			assert.ok(await sameShapeAs("_location.conf", locationCtx("forward_host"), "backend", v));
+		}
+		for (const v of cases.streamHost.injections.filter((value) => !value.includes('"'))) {
+			assert.ok(await sameShapeAs("stream.conf", streamCtx, "backend", v));
+		}
+	});
+
+	it("renders an empty forward path exactly like an omitted path, preserving the request URI", async () => {
+		const empty = await render("_location.conf", rewritePath(""));
+		const omitted = rewritePath("");
+		delete omitted.forward_path;
+		assert.equal(empty, await render("_location.conf", omitted));
+		const config = parseNginx(empty);
+		assert.deepEqual(find(config, "set").args, ["$location_upstream", '"backend"']);
+		assert.deepEqual(find(config, "proxy_pass").args, ["http://$location_upstream:8080"]);
+		assert.equal(find(config, "rewrite"), null);
+	});
 
 	it("location path renders as the location's own arguments", async () => {
 		for (const v of cases.locationPath.valid) {

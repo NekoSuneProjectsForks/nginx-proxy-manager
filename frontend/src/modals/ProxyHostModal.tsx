@@ -5,6 +5,7 @@ import { Field, Form } from "formik";
 import { type ReactNode, useState } from "react";
 import { Alert } from "react-bootstrap";
 import Modal from "react-bootstrap/Modal";
+import { useIntl } from "react-intl";
 import {
 	AccessField,
 	Button,
@@ -37,6 +38,7 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 	const [errorMsg, setErrorMsg] = useState<ReactNode | null>(null);
 	const [isSubmitting, setIsSubmitting] = useState(false);
 
+	const intl = useIntl();
 	const isAdmin = currentUser?.roles?.includes("admin");
 
 	const onSubmit = async (values: any, { setSubmitting }: any) => {
@@ -49,6 +51,9 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 			...values,
 		};
 		payload.locations = (values.locations || []).filter((location: any) => location.path?.trim() !== "");
+		// Number inputs give strings; empty means "use the default" (0)
+		payload.clientMaxBodySize = Number.parseInt(values.clientMaxBodySize, 10) || 0;
+		payload.proxyTimeout = Number.parseInt(values.proxyTimeout, 10) || 0;
 
 		if (!isAdmin) {
 			delete payload.advanced_config;
@@ -100,6 +105,9 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 							cachingEnabled: data?.cachingEnabled || false,
 							blockExploits: data?.blockExploits || false,
 							allowWebsocketUpgrade: data?.allowWebsocketUpgrade || false,
+							clientMaxBodySize: data?.clientMaxBodySize || 0,
+							proxyTimeout: data?.proxyTimeout || 0,
+							gzipMode: data?.gzipMode || "inherit",
 							// Locations tab
 							locations: data?.locations || [],
 							// SSL tab
@@ -355,6 +363,83 @@ const ProxyHostModal = EasyModal.create(({ id, visible, remove }: Props) => {
 																	</Field>
 																</span>
 															</label>
+														</div>
+														<div className="mt-3">
+															<label className="form-label" htmlFor="gzipMode">
+																<T id="host.gzip" />
+															</label>
+															<Field
+																as="select"
+																name="gzipMode"
+																id="gzipMode"
+																className="form-select"
+															>
+																<option value="inherit">
+																	{intl.formatMessage({ id: "host.gzip.inherit" })}
+																</option>
+																<option value="on">
+																	{intl.formatMessage({ id: "enabled" })}
+																</option>
+																<option value="off">
+																	{intl.formatMessage({ id: "disabled" })}
+																</option>
+															</Field>
+														</div>
+														<div className="row mt-3">
+															<div className="col-md-6">
+																<Field name="clientMaxBodySize">
+																	{({ field }: any) => (
+																		<div className="mb-3">
+																			<label
+																				className="form-label"
+																				htmlFor="clientMaxBodySize"
+																			>
+																				<T id="host.max-body-size" />
+																			</label>
+																			<input
+																				id="clientMaxBodySize"
+																				type="number"
+																				min={0}
+																				max={102400}
+																				className="form-control"
+																				placeholder="2000"
+																				{...field}
+																				value={field.value || ""}
+																			/>
+																			<small className="form-hint">
+																				<T id="host.max-body-size.hint" />
+																			</small>
+																		</div>
+																	)}
+																</Field>
+															</div>
+															<div className="col-md-6">
+																<Field name="proxyTimeout">
+																	{({ field }: any) => (
+																		<div className="mb-3">
+																			<label
+																				className="form-label"
+																				htmlFor="proxyTimeout"
+																			>
+																				<T id="host.proxy-timeout" />
+																			</label>
+																			<input
+																				id="proxyTimeout"
+																				type="number"
+																				min={0}
+																				max={86400}
+																				className="form-control"
+																				placeholder="90"
+																				{...field}
+																				value={field.value || ""}
+																			/>
+																			<small className="form-hint">
+																				<T id="host.proxy-timeout.hint" />
+																			</small>
+																		</div>
+																	)}
+																</Field>
+															</div>
 														</div>
 													</div>
 												</div>

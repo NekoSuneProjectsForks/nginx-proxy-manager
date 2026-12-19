@@ -33,11 +33,10 @@ function buildUrl({ url, params }: BuildUrlArgs) {
 	return apiUrl;
 }
 
-function buildAuthHeader(): Record<string, string> | undefined {
-	if (AuthStore.token) {
-		return { Authorization: `Bearer ${AuthStore.token.token}` };
-	}
-	return {};
+// The login token is an HttpOnly cookie the browser sends by itself. This header tells the
+// API the request comes from the admin UI (cookie auth + no token in response bodies).
+function buildAuthHeader(): Record<string, string> {
+	return { "X-NPM-Client": "1" };
 }
 
 function buildBody(data?: Record<string, any>): string | undefined {
@@ -49,7 +48,7 @@ function buildBody(data?: Record<string, any>): string | undefined {
 async function processResponse(response: Response, preserveResponseKeys = false) {
 	const payload = await response.json();
 	if (!response.ok) {
-		if (response.status === 401) {
+		if (response.status === 401 && AuthStore.count() > 0) {
 			// Force logout user and reload the page if Unauthorized
 			AuthStore.clear();
 			queryClient.clear();
@@ -100,7 +99,10 @@ interface PostArgs {
 	preserveResponseKeys?: boolean;
 }
 
-export async function post({ url, params, data, noAuth, preserveResponseKeys }: PostArgs, abortController?: AbortController) {
+export async function post(
+	{ url, params, data, noAuth, preserveResponseKeys }: PostArgs,
+	abortController?: AbortController,
+) {
 	const apiUrl = buildUrl({ url, params });
 	const method = "POST";
 

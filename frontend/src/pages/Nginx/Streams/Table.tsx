@@ -3,11 +3,12 @@ import { createColumnHelper, type SortingState, useTable } from "@tanstack/react
 import { useMemo, useState } from "react";
 import type { Stream } from "src/api/backend";
 import {
+	AccessListFormatter,
 	CertificateFormatter,
 	EmptyData,
 	GravatarFormatter,
 	HasPermission,
-	TrueFalseFormatter,
+	NginxStatusFormatter,
 	ValueWithDateFormatter,
 } from "src/components";
 import { type Features, features } from "src/components/Table/features";
@@ -91,11 +92,24 @@ export default function Table({ data, isFetching, isFiltered, onEdit, onDelete, 
 					return <CertificateFormatter certificate={info.getValue()} />;
 				},
 			}),
-			columnHelper.accessor((row: any) => row.enabled, {
+			columnHelper.accessor((row: any) => row.accessList, {
+				id: "accessList",
+				header: intl.formatMessage({ id: "column.access" }),
+				cell: (info: any) => {
+					return <AccessListFormatter access={info.getValue()} />;
+				},
+			}),
+			columnHelper.accessor((row: any) => row, {
 				id: "enabled",
 				header: intl.formatMessage({ id: "column.status" }),
 				cell: (info: any) => {
-					return <TrueFalseFormatter value={info.getValue()} trueLabel="online" falseLabel="offline" />;
+					return (
+						<NginxStatusFormatter
+							enabled={info.getValue().enabled}
+							nginxOnline={info.getValue().meta?.nginxOnline}
+							nginxErr={info.getValue().meta?.nginxErr}
+						/>
+					);
 				},
 			}),
 			columnHelper.display({

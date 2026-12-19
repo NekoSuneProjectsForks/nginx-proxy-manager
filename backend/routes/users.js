@@ -1,4 +1,5 @@
 import express from "express";
+import { isUiClient, PREV_TOKEN_COOKIE, readCookie, sendToken, setTokenCookie, TOKEN_COOKIE } from "../lib/express/auth-cookie.js";
 import internal2FA from "../internal/2fa.js";
 import internalUser from "../internal/user.js";
 import Access from "../lib/access.js";
@@ -291,7 +292,14 @@ router
 			const result = await internalUser.loginAs(res.locals.access, {
 				id: Number.parseInt(req.params.user_id, 10),
 			});
-			res.status(200).send(result);
+			if (isUiClient(req) && result?.token) {
+				// Keep the admin's own token so logging out returns to it
+				const current = readCookie(req, TOKEN_COOKIE);
+				if (current) {
+					setTokenCookie(req, res, { token: current }, PREV_TOKEN_COOKIE);
+				}
+			}
+			sendToken(req, res, result);
 		} catch (err) {
 			debug(logger, `${req.method.toUpperCase()} ${req.path}: ${err}`);
 			next(err);

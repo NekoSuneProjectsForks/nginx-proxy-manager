@@ -3,6 +3,7 @@
 
 import { Model } from "objection";
 import db from "../db.js";
+import CredentialSafeModel from "./credential-safe.js";
 import { castJsonIfNeed, convertBoolFieldsToInt, convertIntFieldsToBool } from "../lib/helpers.js";
 import Certificate from "./certificate.js";
 import now from "./now_helper.js";
@@ -12,7 +13,7 @@ Model.knex(db());
 
 const boolFields = ["is_deleted", "ssl_forced", "http2_support", "enabled", "hsts_enabled", "hsts_subdomains"];
 
-class DeadHost extends Model {
+class DeadHost extends CredentialSafeModel {
 	$beforeInsert() {
 		this.created_on = now();
 		this.modified_on = now();

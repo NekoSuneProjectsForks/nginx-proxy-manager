@@ -266,3 +266,219 @@ And you'll probably want to expose that port as well
 ```
 
 Then you'll be able to access admin UI at `http://localhost:8000`
+
+## Securing the Admin UI
+
+Anyone who can log in to the admin UI controls every site behind it, so keep it off the public internet.
+
+### Only publish port 81 to your own network
+
+Bind the admin port to localhost, a LAN address or a VPN address instead of every interface:
+
+```yml
+    ports:
+      - '80:80'
+      - '443:443'
+      # Only reachable from this machine (use an SSH tunnel or a VPN to get to it)
+      - '127.0.0.1:81:81'
+      # ...or only from your LAN address, e.g.
+      # - '192.168.1.10:81:81'
+```
+
+### Allow only certain IPs
+
+`NPM_ADMIN_ALLOWED_IPS` is a comma separated list of IP addresses or CIDR ranges. Anyone else gets `403` on the admin port. The container won't start if an entry isn't a valid address.
+
+```yml
+    environment:
+      NPM_ADMIN_ALLOWED_IPS: '192.168.1.0/24,10.8.0.0/24'
+```
+
+### Require two-factor authentication
+
+`NPM_REQUIRE_2FA` makes 2FA mandatory: `admins` for admin users only, or `all` for every user. Users who haven't turned 2FA on can still log in and set it up from their profile, but every other action is refused until they do.
+
+```yml
+    environment:
+      NPM_REQUIRE_2FA: 'admins'
+```
+
+### Recover admin access
+
+Keep SSH access open when changing these settings. If you get a 403, cannot
+enrol in 2FA or nginx fails to start, remove `NPM_ADMIN_ALLOWED_IPS` and
+`NPM_REQUIRE_2FA` from Compose and its environment files. Temporarily publish
+only `127.0.0.1:81:81` for the admin port. Recreate the service with
+`docker compose up -d --force-recreate app` (replace `app` with your service).
+A restart alone keeps the old environment. Connect with
+`ssh -L 8181:127.0.0.1:81 user@server` and open `http://127.0.0.1:8181`.
+Correct the allowlist and enrol an administrator before restoring the policy.
+Removing the policy does not reset an already enrolled account's second factor.
+
+
+### Using the admin UI from another address
+
+The API only accepts browser requests from the admin UI's own address. If you load the UI from a different origin (for example a dashboard that embeds it), list that origin:
+
+```yml
+    environment:
+      CORS_ALLOWED_ORIGINS: 'https://npm.example.com'
+```
+
+The admin UI keeps its login in an HttpOnly cookie, so scripts on the page can't read it. Scripts and tools that call the API with `Authorization: Bearer <token>` work as before.
+
+## Troubleshoot certificate renewals
+
+In **Certificates**, check **Last error** and **Next try** before retrying. Use
+**Test renewal (--dry-run)** to check a repair without changing the live certificate.
+It still performs real challenges. **Renew now** requests a live certificate.
+
+- **HTTP-01** requires inbound TCP port 80. Check every public A and AAAA record,
+  including any proxy in front of NPM. Force SSL and the built-in GeoIP rules
+  exempt HTTP-01 tokens. Check custom redirects, blocklists and external access
+  policies separately. DNS-01 is an option for sites that cannot expose port 80.
+- **DNS-01** uses a temporary credentials file. Its absence between runs is normal
+  for certificates with credentials in the database. For Cloudflare, check the
+  token's zone scope and any source IP filter. For a missing TXT record, check
+  the authoritative nameservers and propagation time. Do not paste tokens into
+  logs or support tickets.
+- **Network unreachable** during a connection to the ACME directory calls for
+  checking DNS and outbound HTTPS from inside the container. Opening another
+  inbound port will not fix that connection.
+- **Expected a symlink** usually follows a copy that dereferenced Certbot's links.
+  Back up the current files and database before making repairs. Inspect the
+  affected directory with `docker compose exec app ls -l /etc/letsencrypt/live/npm-27/`
+  (replace `27` with the certificate ID). Restore a consistent backup of
+  `/etc/letsencrypt` with NPM stopped, preserving the relative links from `live/`
+  to `archive/` and the matching `renewal/` configuration. Use a symlink-preserving
+  backup such as tar without `--dereference`. Do not guess archive numbers or
+  overwrite a working private key. If there is no good backup, issue a replacement
+  and switch the affected hosts before retiring the old certificate.
+
+After a live renewal, verify the expiry served by the public endpoint. Check
+`docker compose exec app nginx -t` and the logs if the old certificate is still served.
+
+## Real visitor IP behind Cloudflare
+
+Behind Cloudflare's proxy (orange cloud), every request comes from a Cloudflare IP, so logs, access lists and rate limits see Cloudflare instead of the visitor. Tell nginx to read Cloudflare's header:
+
+```yml
+    environment:
+      NPM_REAL_IP_HEADER: 'CF-Connecting-IP'
+```
+
+The header is only trusted on requests from private ranges and the Cloudflare/CloudFront ranges NPM already downloads (so leave the IP ranges fetch enabled). The default is `X-Real-IP`.
+
+## Gzip per proxy host
+
+In **Proxy Hosts**, edit the host and choose **Gzip compression** under **Details**.
+**Use server default** leaves existing nginx settings alone. **Enabled** also compresses CSS, JavaScript, JSON, XML, plain text and SVG. **Disabled** stops nginx from compressing responses for this host. An upstream application can still send compressed responses.
+
+If you already set `gzip`, `gzip_types` or `gzip_vary` in the host's Advanced configuration, keep the default or remove those directives before enabling the control.
+
+## Certificate renewal timing
+
+Set `NPM_RENEWAL_INTERVAL_MINUTES` (1 to 1440, default 60) and `NPM_RENEWAL_BEFORE_DAYS` (1 to 90, default 30) on the app container and recreate it. Invalid values use the defaults. Choose a check interval well inside the renewal window.
+
+Automatic renewal waits until the final third of the certificate lifetime or the configured lead time, whichever is shorter. A six-day certificate therefore becomes eligible after four days by default. Existing failure retries still back off. **Renew now** bypasses the schedule.
+
+## Certificate renewal alerts
+
+Failed automatic renewals back off (1h, 2h, 4h … up to 24h between tries) so they don't hit Let's Encrypt's rate limits. To be told when a renewal fails, set a Discord or Slack incoming-webhook URL:
+
+```yml
+    environment:
+      NPM_ALERT_WEBHOOK_URL: 'https://discord.com/api/webhooks/...'
+```
+
+You get a message on the first failure, then at most daily (every run once a certificate has under 7 days left), and again when it renews.
+
+## Rate limits, IP blocking and country blocking
+
+These apply to every proxy, redirection and 404 host. Nothing changes unless you set them.
+
+```yml
+    environment:
+      # Layer 7 flood protection: requests per second per visitor IP (extra burst allowed, then 429)
+      NPM_RATE_LIMIT: '20'
+      NPM_RATE_LIMIT_BURST: '40'
+      # Max open connections per visitor IP (slowloris-style attacks)
+      NPM_CONN_LIMIT: '50'
+      # Never limited or blocked (your LAN, uptime monitors)
+      NPM_TRUSTED_IPS: '192.168.1.0/24'
+      # Always refused (connection closed with no answer)
+      NPM_BLOCKED_IPS: '203.0.113.7,198.51.100.0/24'
+      # Country blocking needs a free MaxMind GeoLite2-Country database file
+      NPM_GEOIP_DB: '/data/geoip/GeoLite2-Country.mmdb'
+      NPM_GEOIP_BLOCK: 'CN,RU'
+      # ...or allow only some countries instead (wins over NPM_GEOIP_BLOCK)
+      # NPM_GEOIP_ALLOW: 'GB,US'
+```
+
+### Trust only your proxy servers
+
+Set `NPM_TRUSTED_PROXIES: none` if clients connect directly. Nginx then uses the connection address for access lists, GeoIP and limits. Behind a reverse proxy, set a comma-separated list such as `192.0.2.10,2001:db8::/48` and set `NPM_REAL_IP_HEADER` to the header the proxy overwrites. Include every trusted hop needed for recursive lookup. All-network prefixes are rejected. Do not put proxy networks in `NPM_TRUSTED_IPS`, which exempts visitors from protection.
+
+Leaving `NPM_TRUSTED_PROXIES` unset preserves the existing private IPv4 and generated CDN ranges. With Cloudflare, restrict origin traffic to Cloudflare and use `CF-Connecting-IP`. Check the client address in the access log before enabling limits or country filtering.
+
+### Block Japan on selected names
+
+Mount a current GeoLite2 Country file read-only and recreate the app container. This example applies the same block to one hostname and all subdomains of another domain.
+
+```yaml
+services:
+  app:
+    volumes:
+      - ./GeoLite2-Country.mmdb:/geoip/country.mmdb:ro
+    environment:
+      NPM_GEOIP_DB: /geoip/country.mmdb
+      NPM_GEOIP_BLOCK: JP
+      NPM_GEOIP_HOSTS: 'shop.example.com,*.private.example.org'
+```
+
+`www.example.com` and the bare `private.example.org` remain unaffected. List every alias that needs protection. Country denials on selected names do not count towards global automatic bans. When protection is enabled, startup adds the optional include to recognized older generated HTTP host files. Look for warnings about unrecognized templates and re-save those hosts in the UI. Omitting `NPM_GEOIP_HOSTS` applies the country policy to all managed HTTP hosts. The same selector works with `NPM_GEOIP_ALLOW`. Rate limits, IP bans and the bot challenge have their own scope. Unknown countries pass through. Missing databases or modules stop startup when a country policy is configured. Remove the three GeoIP settings and recreate the container to recover.
+
+- Private/LAN addresses and Let's Encrypt HTTP challenges are never country-blocked, so renewals keep working.
+- Behind Cloudflare, set `NPM_REAL_IP_HEADER: 'CF-Connecting-IP'` first, or every visitor counts as a Cloudflare IP.
+- If you set country blocking, remove any `load_module ... ngx_http_geoip2_module.so` line you added to `root_top.conf` yourself, as NPM now loads it.
+- Invalid values stop the container from starting, with a message saying which setting is wrong.
+- These limit Layer 7 (HTTP) attacks. Floods that fill your internet connection have to be stopped before they reach you (e.g. Cloudflare proxy or your host's DDoS filter).
+
+### Automatic banning (like fail2ban)
+
+```yml
+    environment:
+      NPM_AUTOBAN: 'true'
+      NPM_AUTOBAN_THRESHOLD: '30'   # error answers (400/401/403/404/405/429/444)...
+      NPM_AUTOBAN_WINDOW: '60'      # ...within this many seconds...
+      NPM_AUTOBAN_TIME: '3600'      # ...ban the IP for this long
+```
+
+Scanners probing for `/wp-login.php`, `/.env` and the like, brute-force attempts and IPs that keep hitting the rate limit get refused (connection closed) for the ban time. Bans show in the nginx error log as `[npm-autoban]`. `NPM_TRUSTED_IPS` are never banned. Bans are kept in memory, so a restart clears them.
+
+### Bot challenge ("checking your browser" page)
+
+```yml
+    environment:
+      NPM_BOT_CHALLENGE: 'example.com,*.example.org'   # or 'all'
+      NPM_BOT_CHALLENGE_DIFFICULTY: '4'                # 3-6, default 4 (about a second on a phone)
+```
+
+Visitors to those domains first get a short "Checking your browser…" page that solves a small proof-of-work in JavaScript, then a cookie that lets them through for a day. Bots and scrapers that don't run JavaScript never reach the site (similar to Anubis or Cloudflare's challenge). API clients, apps and RSS readers can't pass it either, so only list domains that people visit in a browser. Let's Encrypt challenges and `NPM_TRUSTED_IPS` skip it.
+
+## Backup and restore
+
+Admins can download a full backup from **Settings → Backup** (or `GET /api/backup`). It's a `.tar.gz` with:
+
+- `data/`: hosts, streams, access lists, custom configs and custom certificates
+- `etc/letsencrypt/`: Let's Encrypt certificates and renewal settings
+- `npm-backup/database.sqlite`: a consistent copy of the SQLite database, or `npm-backup/database.json` (every table) with MySQL/MariaDB/Postgres
+
+The server needs temporary space for the database snapshot and compressed archive. Missing volumes or unreadable files fail the download. Avoid changes during backup because files and database rows are captured separately. Logs are left out. The file contains your private keys, so store it safely.
+
+To restore:
+
+1. Stop the container.
+2. Extract `data/` into your `/data` volume and `etc/letsencrypt/` into your `/etc/letsencrypt` volume.
+3. With SQLite, copy `npm-backup/database.sqlite` to `/data/database.sqlite`. With MySQL/MariaDB/Postgres, restore your database from your own database backup (the JSON copy is there for reference and recovery).
+4. Start the container. Host configs are rebuilt from the database.

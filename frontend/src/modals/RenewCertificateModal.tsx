@@ -6,18 +6,19 @@ import Modal from "react-bootstrap/Modal";
 import { renewCertificate } from "src/api/backend";
 import { Button, Loading } from "src/components";
 import { useCertificate } from "src/hooks";
-import { T } from "src/locale";
-import { showObjectSuccess } from "src/notifications";
+import { intl, T } from "src/locale";
+import { showObjectSuccess, showSuccess } from "src/notifications";
 
 interface Props extends InnerModalProps {
-	id: number;
+	certificateId: number;
+	dryRun: boolean;
 }
 
-const showRenewCertificateModal = (id: number) => {
-	EasyModal.show(RenewCertificateModal, { id });
+const showRenewCertificateModal = (id: number, dryRun = false) => {
+	EasyModal.show(RenewCertificateModal, { certificateId: id, dryRun });
 };
 
-const RenewCertificateModal = EasyModal.create(({ id, visible, remove }: Props) => {
+const RenewCertificateModal = EasyModal.create(({ certificateId: id, dryRun, visible, remove }: Props) => {
 	const queryClient = useQueryClient();
 	const { data, isLoading, error } = useCertificate(id);
 	const [errorMsg, setErrorMsg] = useState<ReactNode | null>(null);
@@ -29,25 +30,26 @@ const RenewCertificateModal = EasyModal.create(({ id, visible, remove }: Props) 
 		setIsFresh(false);
 		setIsSubmitting(true);
 
-		renewCertificate(id)
+		renewCertificate(id, dryRun)
 			.then(() => {
-				showObjectSuccess("certificate", "renewed");
-				queryClient.invalidateQueries({ queryKey: ["certificates"] });
+				if (dryRun) showSuccess(intl.formatMessage({ id: "certificate.test-passed" }));
+				else showObjectSuccess("certificate", "renewed");
 				remove();
 			})
 			.catch((err: any) => {
 				setErrorMsg(<T id={err.message} />);
 			})
 			.finally(() => {
+				if (!dryRun) queryClient.invalidateQueries({ queryKey: ["certificates"] });
 				setIsSubmitting(false);
 			});
-	}, [id, data, isFresh, isSubmitting, remove, queryClient]);
+	}, [id, dryRun, data, isFresh, isSubmitting, remove, queryClient]);
 
 	return (
 		<Modal show={visible} onHide={isSubmitting ? undefined : remove}>
 			<Modal.Header closeButton={!isSubmitting}>
 				<Modal.Title>
-					<T id="certificate.renew" />
+					<T id={dryRun ? "certificate.test-renewal" : "certificate.renew"} />
 				</Modal.Title>
 			</Modal.Header>
 			<Modal.Body>
@@ -60,7 +62,7 @@ const RenewCertificateModal = EasyModal.create(({ id, visible, remove }: Props) 
 						{error?.message || "Unknown error"}
 					</Alert>
 				)}
-				{data && isSubmitting && !errorMsg ? <p className="text-center mt-3">Please wait ...</p> : null}
+				{data && isSubmitting && !errorMsg ? <p className="text-center mt-3"><T id="loading" /></p> : null}
 			</Modal.Body>
 			<Modal.Footer>
 				<Button data-bs-dismiss="modal" onClick={remove} disabled={isSubmitting}>

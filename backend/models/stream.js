@@ -1,6 +1,8 @@
 import { Model } from "objection";
 import db from "../db.js";
+import CredentialSafeModel from "./credential-safe.js";
 import { castJsonIfNeed, convertBoolFieldsToInt, convertIntFieldsToBool } from "../lib/helpers.js";
+import AccessList from "./access_list.js";
 import Certificate from "./certificate.js";
 import now from "./now_helper.js";
 import User from "./user.js";
@@ -9,7 +11,7 @@ Model.knex(db());
 
 const boolFields = ["is_deleted", "enabled", "tcp_forwarding", "udp_forwarding"];
 
-class Stream extends Model {
+class Stream extends CredentialSafeModel {
 	$beforeInsert() {
 		this.created_on = now();
 		this.modified_on = now();
@@ -80,6 +82,17 @@ class Stream extends Model {
 				},
 				modify: (qb) => {
 					qb.where("certificate.is_deleted", 0);
+				},
+			},
+			access_list: {
+				relation: Model.HasOneRelation,
+				modelClass: AccessList,
+				join: {
+					from: "stream.access_list_id",
+					to: "access_list.id",
+				},
+				modify: (qb) => {
+					qb.where("access_list.is_deleted", 0);
 				},
 			},
 		};

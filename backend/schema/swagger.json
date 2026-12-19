@@ -299,12 +299,20 @@
 				"$ref": "./paths/settings/settingID/put.json"
 			}
 		},
+		"/backup": {
+			"get": {
+				"$ref": "./paths/backup/get.json"
+			}
+		},
 		"/tokens": {
 			"get": {
 				"$ref": "./paths/tokens/get.json"
 			},
 			"post": {
 				"$ref": "./paths/tokens/post.json"
+			},
+			"delete": {
+				"$ref": "./paths/tokens/delete.json"
 			}
 		},
 		"/tokens/2fa": {

@@ -41,7 +41,7 @@ describe("certificate HTTP result keys", () => {
 		await testHttpCertificate(domains);
 		expect(fetchMock).toHaveBeenCalledWith("/api/nginx/certificates/test-http", {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			headers: { "X-NPM-Client": "1", "Content-Type": "application/json" },
 			body: JSON.stringify({ domains }),
 			signal: undefined,
 		});
@@ -58,6 +58,7 @@ describe("certificate HTTP result keys", () => {
 		await expect(testHttpCertificate(["test-domain.example"])).rejects.toThrow(message);
 	});
 	it("still clears authentication on 401", async () => {
+		AuthStore.set({ expires: new Date(Date.now() + 3600000).toISOString(), token: "" });
 		const clear = vi.spyOn(AuthStore, "clear");
 		const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
 		reply({ error: { message: "unauthorized" } }, 401);

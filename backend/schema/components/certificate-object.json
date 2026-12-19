@@ -35,6 +35,17 @@
 			},
 			"example": ["example.com", "www.example.com"]
 		},
+		"renewal_status": {
+			"type": ["object", "null"],
+			"readOnly": true,
+			"additionalProperties": false,
+			"properties": {
+				"last_attempt": { "type": ["string", "null"], "format": "date-time" },
+				"last_success": { "type": ["string", "null"], "format": "date-time" },
+				"last_error": { "type": ["string", "null"] },
+				"next_try": { "type": ["string", "null"], "format": "date-time" }
+			}
+		},
 		"expires_on": {
 			"description": "Date and time of expiration",
 			"readOnly": true,

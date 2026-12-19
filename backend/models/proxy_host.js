@@ -3,6 +3,7 @@
 
 import { Model } from "objection";
 import db from "../db.js";
+import CredentialSafeModel from "./credential-safe.js";
 import { castJsonIfNeed, convertBoolFieldsToInt, convertIntFieldsToBool } from "../lib/helpers.js";
 import AccessList from "./access_list.js";
 import Certificate from "./certificate.js";
@@ -24,7 +25,7 @@ const boolFields = [
 	"trust_forwarded_proto",
 ];
 
-class ProxyHost extends Model {
+class ProxyHost extends CredentialSafeModel {
 	$beforeInsert() {
 		this.created_on = now();
 		this.modified_on = now();
