@@ -1,3 +1,28 @@
+## NekoSune fork images
+
+The NPM image is `ghcr.io/nekosuneprojectsforks/nginx-proxy-manager`.
+This fork adds runtime DNS for streams and supported custom locations,
+admin access controls, cookie-based UI sessions, and renewal status on
+Certificates. API clients can continue using Bearer tokens.
+
+### Connect the base image
+
+1. Merge and publish [the base image](https://github.com/NekoSuneProjectsForks/docker-nginx-full)
+   first. Confirm the package is readable by the build runners and that
+   `docker buildx imagetools inspect ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node`
+   lists Linux amd64 and arm64. The fork patches OpenResty to nginx 1.31.10.
+2. In **this NPM repository**, open Settings > Secrets and variables > Actions >
+   Variables. Set `NPM_BASE_IMAGE` to
+   `ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node`. Without the variable
+   the workflow uses `nginxproxymanager/nginx-full:certbot-node`.
+3. Run the Docker Image workflow on the reviewed branch after setting the
+   variable. Check the base image and digest in both build logs. Record the
+   resulting NPM image digest for testing and deployment.
+4. For future rebuilds, install the workflow on NPM's default branch and set
+   `NPM_DISPATCH_TOKEN` in the **base repository** with permission to dispatch
+   to this repository. A successful publication sends `base-image-updated`.
+   Events sent before the listener is on the default branch are not replayed.
+
 ## Before upgrading this fork
 
 **The access-list migration permanently replaces plaintext passwords with APR1
@@ -6,6 +31,27 @@ the Compose configuration and any external database before upgrading. Protect
 the backup as it contains secrets. Test the upgrade on isolated copies first.
 To roll back, restore the matching pre-upgrade files and database with the old
 image. Starting the old image against migrated data can break authentication.
+
+### Test and deploy
+
+1. Use an isolated Compose project with copies of both volumes and a separate
+   database. Keep it off public ports. Disable outbound access to production
+   ACME, DNS and webhooks during rehearsals. The renewal scheduler runs at startup.
+2. Set the app image to the tested NPM digest. With the service named `app`,
+   run `docker compose pull app`, then `docker compose up -d app`. Migrations
+   run automatically. Follow `docker compose logs -f app` for errors.
+3. Run `docker compose exec app nginx -t` and `docker compose exec app nginx -V`.
+   Check the patch marker, host status, streams, access-list logins and API
+   scripts. Sign in again once after the cookie upgrade. See
+   [admin recovery](docs/src/advanced-config/index.md#recover-admin-access)
+   if an allowlist or 2FA policy prevents access.
+4. Use **Test renewal (--dry-run)** with a controlled test domain and staging
+   credentials. It performs real validation and may change DNS records.
+   Custom `LE_SERVER` endpoints disable dry runs. **Renew now** requests a live
+   renewal. The next try is the earliest eligible time, checked hourly.
+5. After a successful rehearsal, take a fresh backup and repeat the pull,
+   startup and checks on the live server. Verify the certificate actually served
+   on port 443. An nginx reload failure can leave the previous certificate active.
 
 <p align="center">
 	<img src="https://nginxproxymanager.com/github.png">

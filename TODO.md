@@ -10,7 +10,8 @@ Most important items from every section below, ranked by impact (security → th
 3. [x] Access-list passwords stored in plain text in DB (#4600) → store nginx-compatible APR1 hashes
 - [x] Test all three upgrade migrations twice and warn about irreversible password hashing
 4. [x] JWT in `localStorage` (#5549) → HttpOnly SameSite=Strict cookie, UI requests marked with `X-NPM-Client` (CSRF check), `DELETE /api/tokens` logs out
-5. [ ] Update nginx/OpenResty in base image for the open CVEs (#5963, #5722, #5636): `docker-nginx-full` PR #45
+5. [x] Wire the build to `ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node` through `NPM_BASE_IMAGE` (fork patches nginx to 1.31.10)
+- [ ] Publish the base, set the variable and verify both NPM architectures use the published image
 6. [x] Admin UI lock-down: `NPM_ADMIN_ALLOWED_IPS` allowlist, `NPM_REQUIRE_2FA=admins|all`, docs for binding port 81 to localhost/LAN (docs → Advanced Config → Securing the Admin UI)
 - [x] Clear legacy sessions, keep optional startup features off by default and document admin recovery
 
@@ -132,7 +133,7 @@ Template: `backend/templates/stream.conf`, loaded via `include /data/nginx/strea
 
 ## 5. RTMP forwarding
 
-Needs `nginx-rtmp-module`, which isn't in the base image (`nginxproxymanager/nginx-full:certbot-node`).
+The fork builds `nginx-rtmp-module`. Wait for publication and a verified NPM build before starting the UI.
 
 - [ ] Build our own base image with `nginx-rtmp-module`. Fork: [NekoSuneProjectsForks/docker-nginx-full](https://github.com/NekoSuneProjectsForks/docker-nginx-full), plan in its `TODO.md`
 - [ ] Build with `BASE_IMAGE=ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node` once that image exists
@@ -178,11 +179,11 @@ Needs `nginx-rtmp-module`, which isn't in the base image (`nginxproxymanager/ngi
 Found by reading the templates (`backend/templates/`), the baked-in config (`docker/rootfs/etc/nginx/`) and `backend/internal/nginx.js`.
 
 ### High: these break things
-- [ ] **One broken config blocks every save.** `configure()` in `internal/nginx.js` runs `nginx -t` *before* writing the new config, and `reload()` runs it again. If any other host or stream is already broken, every save, cert renewal and reload fails. Fix: find and disable the broken file (rename to `.err`) and carry on, or test only the new file
+- [x] Isolate broken config files on nginx validation failure and mark affected hosts offline
 - [x] Stream hosts use a quoted variable and the stream resolver.
 - [x] Custom locations use runtime DNS except non-prefix locations with a forward path.
-- [ ] **Stream ports aren't checked.** You can set `incoming_port` to 80, 81, 443 or a port another stream already uses. nginx then fails on bind. Validate in `internal/stream.js` and show the error
-- [ ] **Real visitor IP is wrong behind Cloudflare.** `nginx.conf` sets `real_ip_header X-Real-IP`, but Cloudflare sends `CF-Connecting-IP`, so logs, access lists and rate limits see Cloudflare's IP. Add a per-host or global "Behind Cloudflare" toggle that uses `CF-Connecting-IP` with the Cloudflare ranges already in `ip_ranges.conf`. Access lists with IP rules don't work properly behind Cloudflare until this is fixed
+- [x] Check reserved and duplicate stream ports before saving
+- [x] Support `NPM_REAL_IP_HEADER=CF-Connecting-IP` when behind Cloudflare
 
 ### Medium: wrong behaviour
 - [ ] **Custom locations forward different headers from the main location.** `_location.conf` sends `X-Forwarded-For $remote_addr`, which drops the proxy chain, and `X-Forwarded-Proto $scheme`, while `proxy.conf` uses `$proxy_add_x_forwarded_for` and `$x_forwarded_proto`. Custom locations should just `include conf.d/include/proxy.conf`-style headers
@@ -240,7 +241,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #5595 Config injection via `forward_host`: our schema now restricts it; add a test to prove it
 - [x] #5478 CVE-2026-40519 RCE through DNS credentials in `setup.js`: already fixed in our code (credentials no longer go through a shell)
 - [x] #5749 Non-admins injecting raw nginx via Advanced config: already fixed (`internal/host.js` admin-only check). Keep it covered by tests
-- [ ] CVE / base image: #5963 (56r), #5722 (26r), #5636 HTTP/2 bomb, #5665, #5856, #6082, #4114, #3503, #2839, #5474 → all fixed by updating nginx in the `docker-nginx-full` fork (its PR #45)
+- [x] #5963 Base image hookup for the fork with OpenResty patched to nginx 1.31.10. Check the published digest and scan results before deployment.
 - [ ] #2640 "Admin interface is insecure" (5r), #4434 CI trust, #5857 "NPM contacting Azure" (it's the IP-ranges fetch; make it optional and documented)
 
 #### Most-wanted features (by reactions)
@@ -273,7 +274,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #1605 Disable admin login (19r) (only behind VPN/LAN; risky, make it opt-in)
 - [ ] #1114 **PROXY protocol** (19r) → PRs #4105, #5511, #4505
 - [ ] #812 gzip per host (16r) → PR #5816
-- [ ] #1807 **Don't crash nginx if a proxy_pass host isn't found** (14r), #3970, #3295, #5603, #6045 → section 8 (top fix)
+- [x] #1807, #3970, #3295, #6045 Resolve stream and supported custom location targets at runtime (see P2 exceptions)
 - [ ] #677 Configurable renewal interval (13r), #5483 short-lived certs → section 3
 - [ ] #4133, #4817 Angie (nginx fork) support (13r)
 - [ ] #1919 Host static content (12r) + #58 → "Static site" host type
@@ -450,8 +451,8 @@ These are the most valuable ones for the fork. Several overlap with sections 4, 
 - [ ] Make the GHCR package public
 - [ ] Tag releases (`v2.17.1-neko.1`, ...) so the workflow publishes versioned images
 - [ ] Build the custom base image (for RTMP) in Actions too, see the `docker-nginx-full` fork's `TODO.md`
-- [ ] Run backend `node --test` and the frontend vitest in Actions on PRs
-- [ ] Update the README with our image name and the fork's extra features
+- [x] Run backend `node --test` and the frontend vitest in Actions on PRs
+- [x] Update the README with our image name and the fork's extra features
 
 ## 11. DDoS and exploit protection
 
@@ -553,7 +554,7 @@ Section 11 handles floods and exploit requests. This section is about stopping s
 ### Block attacks that use NPM as a path in
 - [ ] SSRF guard: warn or block forward hosts like `169.254.169.254` (cloud metadata), `127.0.0.1:81` (NPM's own admin) and the Docker host gateway, unless allowed
 - [ ] Host header protection: catch-all default server returns 444 for unknown hosts (already on 443; make sure for 80 too)
-- [ ] Request smuggling: reject requests with both `Content-Length` and `Transfer-Encoding`, keep nginx up to date (base image PR #45)
+- [ ] Request smuggling: reject requests with both `Content-Length` and `Transfer-Encoding`, keep nginx up to date (fork base image)
 - [ ] Open redirect: validate redirection host targets; no user-controlled `$arg_*` in `return` targets
 - [ ] Upload protection: optional ClamAV scan of uploads via ModSecurity (`@inspectFile`) on chosen hosts
 - [ ] Block execution-style requests to upload folders (e.g. `.php` under `/uploads/`, `/wp-content/uploads/`) as a per-host preset. Stops webshells planted in upload folders from running
