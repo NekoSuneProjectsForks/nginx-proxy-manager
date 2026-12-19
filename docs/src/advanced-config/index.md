@@ -438,7 +438,7 @@ Admins can download a full backup from **Settings → Backup** (or `GET /api/bac
 - `etc/letsencrypt/`: Let's Encrypt certificates and renewal settings
 - `npm-backup/database.sqlite`: a consistent copy of the SQLite database, or `npm-backup/database.json` (every table) with MySQL/MariaDB/Postgres
 
-Logs are left out. The file contains your private keys, so store it safely.
+The server needs temporary space for the database snapshot and compressed archive. Missing volumes or unreadable files fail the download. Avoid changes during backup because files and database rows are captured separately. Logs are left out. The file contains your private keys, so store it safely.
 
 To restore:
 

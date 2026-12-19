@@ -1,11 +1,11 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import db from "../db.js";
+import { createArchive } from "../lib/backup.js";
 import { isSqlite } from "../lib/config.js";
 import errs from "../lib/error.js";
-import { global as logger } from "../logger.js";
 
 /**
  * One-click backup (#168): a .tar.gz with everything needed to rebuild this NPM instance.
@@ -27,20 +27,26 @@ const internalBackup = {
 
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "npm-backup-"));
 		const extra = path.join(tmp, "npm-backup");
-		fs.mkdirSync(extra);
+
 		const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true });
 
 		try {
+			fs.mkdirSync(extra);
 			const knex = db();
 			if (isSqlite()) {
 				const file = path.join(extra, "database.sqlite");
 				await knex.raw("VACUUM INTO ?", [file]);
 			} else {
 				const tables = await internalBackup.listTables(knex);
-				const dump = {};
-				for (const table of tables) {
-					dump[table] = await knex(table).select("*");
-				}
+				const dump = Object.create(null);
+				await knex.transaction(
+					async (trx) => {
+						for (const table of tables) {
+							dump[table] = await trx(table).select("*");
+						}
+					},
+					{ isolationLevel: "repeatable read" },
+				);
 				fs.writeFileSync(path.join(extra, "database.json"), JSON.stringify(dump));
 			}
 			fs.writeFileSync(
@@ -56,51 +62,24 @@ const internalBackup = {
 					"",
 				].join("\n"),
 			);
+
+			// Finish tar before sending HTTP 200. A missing key or unreadable file must fail the download.
+			const archive = await createArchive("/", tmp, isSqlite() ? knex.client.config.connection.filename : null);
+			if (res.destroyed) return;
+			const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+			res.status(200);
+			res.set({
+				"Content-Type": "application/gzip",
+				"Content-Length": fs.statSync(archive).size,
+				"Content-Disposition": `attachment; filename="npm-backup-${stamp}.tar.gz"`,
+				"Cache-Control": "no-store",
+			});
+			await pipeline(fs.createReadStream(archive), res);
 		} catch (err) {
+			if (!res.destroyed) throw new errs.InternalError(`Backup failed: ${err.message}`);
+		} finally {
 			cleanup();
-			throw new errs.InternalError(`Backup failed: ${err.message}`);
 		}
-
-		const args = [
-			"-czf",
-			"-",
-			"--ignore-failed-read",
-			"--exclude=data/logs",
-			"--exclude=data/database.sqlite",
-			"--exclude=data/database.sqlite-*",
-			"--exclude=data/letsencrypt-acme-challenge",
-			"-C",
-			"/",
-		];
-		for (const dir of ["data", "etc/letsencrypt"]) {
-			if (fs.existsSync(`/${dir}`)) {
-				args.push(dir);
-			}
-		}
-		args.push("-C", tmp, "npm-backup");
-
-		const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-		res.status(200);
-		res.set({
-			"Content-Type": "application/gzip",
-			"Content-Disposition": `attachment; filename="npm-backup-${stamp}.tar.gz"`,
-			"Cache-Control": "no-store",
-		});
-
-		const tar = spawn("tar", args, { stdio: ["ignore", "pipe", "pipe"] });
-		tar.stdout.pipe(res);
-		tar.stderr.on("data", (d) => logger.warn(`backup: ${String(d).trim()}`));
-		tar.on("close", (code) => {
-			cleanup();
-			if (code !== 0) {
-				logger.error(`Backup archive exited with code ${code}`);
-			}
-		});
-		res.on("close", () => {
-			if (tar.exitCode === null) {
-				tar.kill();
-			}
-		});
 	},
 
 	listTables: async (knex) => {

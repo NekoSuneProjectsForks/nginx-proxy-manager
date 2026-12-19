@@ -247,6 +247,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 #### Most-wanted features (by reactions)
 - [ ] #1110 **Proxy mail server** (171r): SMTP/IMAP proxying with STARTTLS. Needs nginx `mail` module (already built in base image: `--with-mail`) + new "Mail host" type
 - [ ] #168 **Backup from WebGUI** (158r) + #4373 (33r), #2757, #2109, #4477, #3881, #4752, #4587, #4648, #5810, #5650 → one-click backup/restore + export/import (section 12 "Recovery")
+- [x] #168 Require a complete web backup before download, including both volumes and a database snapshot
 - [ ] #707 **Dark mode** (136r) + #3538, #2859, #4314, #6079 → section 1 themes
 - [ ] #39 **Fail2Ban** (125r) + #1131 CrowdSec (34r), #4475 → section 11 auto-ban / CrowdSec, PR #6102, PR #2677
 - [ ] #159 **LDAP** (102r), #4485 AD/LDAP admin login (24r), #1624 OpenID/SAML admin login (44r), #5126 OIDC (35r), #5467, #3201 OAuth2, #3363 passkeys → admin login options (PRs #5513, #5494, #5267)
