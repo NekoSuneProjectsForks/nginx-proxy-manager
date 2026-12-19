@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
 import path from "path";
@@ -12,7 +13,7 @@ import { installPlugin } from "../lib/certbot.js";
 import { useLetsencryptServer, useLetsencryptStaging } from "../lib/config.js";
 import { dnsOptions, withDnsCredentials } from "../lib/dns-challenge.js";
 import error from "../lib/error.js";
-import { failedStatus, renewalMode, withRenewalLock } from "../lib/renewal.js";
+import { failedStatus, renewalMode, renewalSettings, renewalTime, withRenewalLock } from "../lib/renewal.js";
 import utils from "../lib/utils.js";
 import { debug, ssl as logger } from "../logger.js";
 import certificateModel from "../models/certificate.js";
@@ -22,6 +23,7 @@ import internalAuditLog from "./audit-log.js";
 import internalHost from "./host.js";
 import internalNginx from "./nginx.js";
 
+const schedule = renewalSettings(process.env);
 const letsencryptConfig = "/etc/letsencrypt.ini";
 const certbotCommand = "certbot";
 const certbotLogsDir = "/data/logs";
@@ -214,10 +216,24 @@ const omissions = () => {
 
 const internalCertificate = {
 	allowedSslFiles: ["certificate", "certificate_key", "intermediate_certificate"],
-	intervalTimeout: 1000 * 60 * 60, // 1 hour
+	intervalTimeout: schedule.intervalMs,
 	interval: null,
 	intervalProcessing: false,
-	renewBeforeExpirationBy: [30, "days"],
+
+	nextRenewal: async (certificate) => {
+		const expiry = moment(certificate.expires_on).valueOf();
+		const fallback = renewalTime(Number.NaN, expiry, schedule.leadDays);
+		if (!Number.isFinite(expiry)) return new Date(0);
+		// Read the leaf on upgrade too, when the stored next_try used a fixed window.
+		try {
+			const file = `${internalCertificate.getLiveCertPath(certificate.id)}/fullchain.pem`;
+			const leaf = new X509Certificate(await fs.promises.readFile(file));
+			return renewalTime(Date.parse(leaf.validFrom), Date.parse(leaf.validTo), schedule.leadDays);
+		} catch {
+			// Missing or unreadable files still need a renewal attempt and normal error reporting.
+			return fallback;
+		}
+	},
 
 	// Certificate id → { failures, nextAttempt, lastAlert } for automatic renewals
 	renewFailures: new Map(),
@@ -273,16 +289,11 @@ const internalCertificate = {
 	processExpiringHosts: () => {
 		if (!internalCertificate.intervalProcessing) {
 			internalCertificate.intervalProcessing = true;
-			logger.info(
-				`Renewing SSL certs expiring within ${internalCertificate.renewBeforeExpirationBy[0]} ${internalCertificate.renewBeforeExpirationBy[1]} ...`,
-			);
-
-			const expirationThreshold = moment()
-				.add(internalCertificate.renewBeforeExpirationBy[0], internalCertificate.renewBeforeExpirationBy[1])
-				.format("YYYY-MM-DD HH:mm:ss");
+			logger.info(`Checking SSL certs expiring within ${schedule.leadDays} days ...`);
+			const expirationThreshold = moment().add(schedule.leadDays, "days").format("YYYY-MM-DD HH:mm:ss");
 
 			// Fetch all the letsencrypt certs from the db that will expire within the configured threshold
-			certificateModel
+			return certificateModel
 				.query()
 				.where("is_deleted", 0)
 				.andWhere("provider", "letsencrypt")
@@ -303,11 +314,14 @@ const internalCertificate = {
 						// Back off after failures so a broken cert doesn't hit Let's Encrypt's
 						// failed-validation rate limit every hour
 						const state = internalCertificate.renewFailures.get(certificate.id);
-						if (Date.now() < (state?.nextAttempt ?? Date.parse(certificate.renewal_status?.next_try))) {
+						const status = certificate.renewal_status;
+						const retry = state?.nextAttempt ?? (status?.last_error ? Date.parse(status.next_try) : 0);
+						if (Date.now() < retry) {
 							return;
 						}
-						sequence = sequence.then(() =>
-							internalCertificate
+						sequence = sequence.then(async () => {
+							if ((await internalCertificate.nextRenewal(certificate)) > new Date()) return;
+							return internalCertificate
 								.renew(
 									{
 										can: () =>
@@ -325,8 +339,8 @@ const internalCertificate = {
 								.catch((err) => {
 									// Don't want to stop the train here, just log the error
 									logger.error(err.message);
-								}),
-						);
+								});
+						});
 					});
 
 					return sequence.then(() => {
@@ -369,7 +383,11 @@ const internalCertificate = {
 			// hourly scan must not try to renew it or compete for its DNS file.
 			return withRenewalLock(certificate.id, async () => {
 				try {
-					const user = await userModel.query().where("is_deleted", 0).andWhere("id", data.owner_user_id).first();
+					const user = await userModel
+						.query()
+						.where("is_deleted", 0)
+						.andWhere("id", data.owner_user_id)
+						.first();
 					if (!user?.email) {
 						throw new error.ValidationError(
 							"A valid email address must be set on your user account to use Let's Encrypt",
@@ -390,6 +408,13 @@ const internalCertificate = {
 						.query()
 						.patchAndFetchById(certificate.id, {
 							expires_on: moment(certInfo.dates.to, "X").format("YYYY-MM-DD HH:mm:ss"),
+							renewal_status: {
+								next_try: renewalTime(
+									certInfo.dates.from * 1000,
+									certInfo.dates.to * 1000,
+									schedule.leadDays,
+								).toISOString(),
+							},
 						})
 						.then(utils.omitRow(omissions()));
 
@@ -722,9 +747,10 @@ const internalCertificate = {
 		const r = await query.then(utils.omitRows(omissions()));
 		for (let i = 0; i < r.length; i++) {
 			r[i] = internalCertificate.cleanExpansions(r[i]);
-			if (r[i].provider === "letsencrypt" && !r[i].renewal_status) {
+			if (r[i].provider === "letsencrypt" && !r[i].renewal_status?.last_error) {
 				r[i].renewal_status = {
-					next_try: moment(r[i].expires_on).subtract(...internalCertificate.renewBeforeExpirationBy).toISOString(),
+					...r[i].renewal_status,
+					next_try: (await internalCertificate.nextRenewal(r[i])).toISOString(),
 				};
 			}
 		}
@@ -1037,7 +1063,7 @@ const internalCertificate = {
 				const match = regex.exec(str.trim());
 
 				if (match && typeof match[2] !== "undefined") {
-					const date = Number.parseInt(moment(match[2], "MMM DD HH:mm:ss YYYY z").format("X"), 10);
+					const date = Number.parseInt(moment.utc(match[2], "MMM DD HH:mm:ss YYYY z").format("X"), 10);
 
 					if (match[1].toLowerCase() === "notbefore") {
 						validFrom = date;
@@ -1237,7 +1263,11 @@ const internalCertificate = {
 						last_attempt: attempt,
 						last_success: new Date().toISOString(),
 						last_error: null,
-						next_try: expiry.clone().subtract(...internalCertificate.renewBeforeExpirationBy).toISOString(),
+						next_try: renewalTime(
+							info.dates.from * 1000,
+							expiry.valueOf(),
+							schedule.leadDays,
+						).toISOString(),
 					},
 				});
 			} catch (err) {
@@ -1365,7 +1395,13 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
-		return runCertbot(args, adds.opts, row.meta.dns_provider, row.meta.dns_provider_credentials, credentialsLocation);
+		return runCertbot(
+			args,
+			adds.opts,
+			row.meta.dns_provider,
+			row.meta.dns_provider_credentials,
+			credentialsLocation,
+		);
 	},
 
 	/**

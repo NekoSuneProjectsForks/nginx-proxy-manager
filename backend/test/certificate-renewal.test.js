@@ -74,6 +74,36 @@ test("certificate issuance, renewal and deletion with an isolated SQLite databas
 		assert.equal(args[args.indexOf("--preferred-challenges") + 1], "http");
 		assert.equal(args[args.indexOf("--authenticator") + 1], "webroot");
 	});
+	await t.test("an old schedule cannot force renewal of a fresh six-day certificate", async (t) => {
+		const dir = fs.mkdtempSync(path.join(tmpdir(), "npm-leaf-"));
+		t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+		t.mock.method(cert, "getLiveCertPath", () => dir);
+		const { execFileSync } = await import("node:child_process");
+		execFileSync(
+			"openssl",
+			[
+				"req",
+				"-x509",
+				"-newkey",
+				"rsa:2048",
+				"-nodes",
+				"-days",
+				"6",
+				"-subj",
+				"/CN=example.org",
+				"-keyout",
+				path.join(dir, "key.pem"),
+				"-out",
+				path.join(dir, "fullchain.pem"),
+			],
+			{ stdio: "ignore" },
+		);
+		const renew = t.mock.method(cert, "renew", async () => {});
+		await cert.processExpiringHosts();
+		assert.equal(renew.mock.callCount(), 0);
+		assert.ok((await cert.nextRenewal(row)).getTime() > Date.now() + 3 * 86400000);
+		assert.equal(reload.mock.callCount(), 0);
+	});
 	const before = await db("certificate").first();
 	await cert.renew(access, { id: 1 }, { dryRun: true });
 	assert.ok(calls[0].includes("--dry-run"));

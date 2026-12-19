@@ -276,7 +276,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #1114 **PROXY protocol** (19r) → PRs #4105, #5511, #4505
 - [ ] #812 gzip per host (16r) → PR #5816
 - [x] #1807, #3970, #3295, #6045 Resolve stream and supported custom location targets at runtime (see P2 exceptions)
-- [ ] #677 Configurable renewal interval (13r), #5483 short-lived certs → section 3
+- [x] #677 Configurable renewal interval (13r), #5483 short-lived certs → section 3
 - [ ] #4133, #4817 Angie (nginx fork) support (13r)
 - [ ] #1919 Host static content (12r) + #58 → "Static site" host type
 - [ ] #218 **Maintenance status page** (12r), #4646 default error pages, #1855 custom 404, #5950 custom 403, #4822, #4028 → themed error/maintenance pages (section 6)

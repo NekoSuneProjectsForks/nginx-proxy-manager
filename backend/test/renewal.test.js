@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { certbotPins } from "../lib/certbot.js";
 import error from "../lib/error.js";
-import { failedStatus, renewalMode, withRenewalLock } from "../lib/renewal.js";
+import { failedStatus, renewalMode, renewalSettings, renewalTime, withRenewalLock } from "../lib/renewal.js";
 
 test("Force SSL exempts only the ACME token path, including real challenge tokens", () => {
 	const file = new URL("../../docker/rootfs/etc/nginx/conf.d/include/force-ssl.conf", import.meta.url);
@@ -21,7 +21,10 @@ test("dry runs select staging and renewal locks release after failure", async ()
 	assert.equal(renewalMode(true), "--dry-run");
 	assert.equal(renewalMode(false), "--force-renewal");
 	await withRenewalLock(7, async () => {
-		await assert.rejects(withRenewalLock(7, () => {}), /already running/);
+		await assert.rejects(
+			withRenewalLock(7, () => {}),
+			/already running/,
+		);
 	});
 	await assert.rejects(withRenewalLock(7, () => Promise.reject(new Error("failed"))));
 	assert.equal(await withRenewalLock(7, () => 42), 42);
@@ -43,4 +46,21 @@ test("plugin installs retain the base Certbot pins and fail on an incomplete sta
 	const installed = stack.map((pkg) => `${pkg}==1.0`);
 	assert.deepEqual(certbotPins(installed.join("\n")), installed);
 	assert.throws(() => certbotPins("certbot==1.0"), /Missing/);
+});
+
+test("renewal timing respects configured limits and the final third of certificate validity", () => {
+	const day = 86400000;
+	assert.equal(renewalTime(0, 90 * day, 30).getTime(), 60 * day);
+	assert.equal(renewalTime(0, 6 * day, 30).getTime(), 4 * day);
+	assert.equal(renewalTime(0, 6 * day, 1).getTime(), 5 * day);
+	assert.deepEqual(renewalSettings({ NPM_RENEWAL_INTERVAL_MINUTES: "15", NPM_RENEWAL_BEFORE_DAYS: "2" }), {
+		intervalMs: 900000,
+		leadDays: 2,
+	});
+	for (const value of ["", "-1", "0", "1.2", "2h", "2000"]) {
+		assert.deepEqual(
+			renewalSettings({ NPM_RENEWAL_INTERVAL_MINUTES: value, NPM_RENEWAL_BEFORE_DAYS: value }),
+			renewalSettings({}),
+		);
+	}
 });

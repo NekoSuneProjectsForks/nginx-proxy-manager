@@ -369,6 +369,12 @@ Behind Cloudflare's proxy (orange cloud), every request comes from a Cloudflare 
 
 The header is only trusted on requests from private ranges and the Cloudflare/CloudFront ranges NPM already downloads (so leave the IP ranges fetch enabled). The default is `X-Real-IP`.
 
+## Certificate renewal timing
+
+Set `NPM_RENEWAL_INTERVAL_MINUTES` (1 to 1440, default 60) and `NPM_RENEWAL_BEFORE_DAYS` (1 to 90, default 30) on the app container and recreate it. Invalid values use the defaults. Choose a check interval well inside the renewal window.
+
+Automatic renewal waits until the final third of the certificate lifetime or the configured lead time, whichever is shorter. A six-day certificate therefore becomes eligible after four days by default. Existing failure retries still back off. **Renew now** bypasses the schedule.
+
 ## Certificate renewal alerts
 
 Failed automatic renewals back off (1h, 2h, 4h … up to 24h between tries) so they don't hit Let's Encrypt's rate limits. To be told when a renewal fails, set a Discord or Slack incoming-webhook URL:
