@@ -320,7 +320,8 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #4450, #5655 Reusable credential references and a saved-credentials indicator without exposing secrets
 - [x] #2054, #6089 Bound generated `nice_name` to 255 characters while retaining every domain
 - [x] #4370, #5113, #4416 Include redirection host use in certificate list expansions
-- [ ] #5704 Saving before cert list loads issues duplicate certs; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
+- [x] #5704 Preserve the selected certificate while options load. Request a new certificate only after an explicit selection
+- [ ] #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
 - [ ] #4140, #4155, #4457, #3752 wrong cert / "unrecognized name"; #4352, #2875 host offline when cert assigned; #5021 dead host ignores SSL
 - [ ] DNS plugin breakages: #3432 Porkbun, #4914 Porkbun install, #3871 regru, #4343 INWX, #3644 ClouDNS, #3821 Oracle (PR #5706), #5516 EuroDNS, #5600 Hetzner, #5418 FreeDNS, #3447 websupport, #4200, #1706 netcup, #3544 GoDaddy, #4191 OVH, #2709 Infomaniak, #3098 ACME-DNS, #5786 reg.ru mTLS, #5139 base domain, #5140 deSEC
 - [ ] DNS provider requests: #3753 ipv64 (13r), #1106/#2178 All-inkl, #1154 Strato, #3318 AutoDNS, #4340 Squarespace, #4036 NameSilo, #4291 Dreamhost, #2153 Hurricane Electric, #4203 name.com, #961/#2352 FreeDNS, #1295 Servercow, #1795 hosting.de, #3278 cyon, #4649 Openprovider, #4506 simply.com, #5329 Technitium, #4749 Dynv6, #4568, #4543 BIND, #5580 regfish, #5755 Huawei, #5912, #5896, #5942
