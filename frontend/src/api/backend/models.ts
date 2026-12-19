@@ -111,6 +111,12 @@ export type AccessListClient = {
 };
 
 export interface Certificate {
+	renewalStatus?: {
+		lastAttempt?: string | null;
+		lastSuccess?: string | null;
+		lastError?: string | null;
+		nextTry?: string | null;
+	} | null;
 	id: number;
 	createdOn: string;
 	modifiedOn: string;

@@ -9,6 +9,12 @@
 	],
 	"parameters": [
 		{
+			"in": "query",
+			"name": "dry_run",
+			"description": "Run a staging challenge without replacing the certificate or changing renewal history.",
+			"schema": { "type": "boolean", "default": false }
+		},
+		{
 			"in": "path",
 			"name": "certID",
 			"description": "Certificate ID",

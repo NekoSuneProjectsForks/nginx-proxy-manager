@@ -179,6 +179,30 @@
 	"certificate.not-in-use": {
 		"defaultMessage": "Chưa sử dụng"
 	},
+	"certificate.renewal-status": {
+		"defaultMessage": "Trạng thái gia hạn"
+	},
+	"certificate.last-attempt": {
+		"defaultMessage": "Lần thử gần nhất"
+	},
+	"certificate.last-success": {
+		"defaultMessage": "Lần thành công gần nhất"
+	},
+	"certificate.last-error": {
+		"defaultMessage": "Lỗi gần nhất"
+	},
+	"certificate.next-try": {
+		"defaultMessage": "Lần thử tiếp theo"
+	},
+	"certificate.renew-now": {
+		"defaultMessage": "Gia hạn ngay"
+	},
+	"certificate.test-renewal": {
+		"defaultMessage": "Kiểm tra gia hạn (--dry-run)"
+	},
+	"certificate.test-passed": {
+		"defaultMessage": "Kiểm tra gia hạn thành công. Chứng chỉ đang dùng không thay đổi."
+	},
 	"certificate.renew": {
 		"defaultMessage": "Gia hạn chứng chỉ"
 	},

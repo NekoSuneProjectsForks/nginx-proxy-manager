@@ -11,6 +11,8 @@ import { up as hashPasswords } from "../migrations/20261205180000_hash_access_li
 import * as streams from "../migrations/20261205190000_stream_access.js";
 import * as limits from "../migrations/20261205200000_proxy_host_limits.js";
 
+import * as renewal from "../migrations/20261219120000_certificate_renewal_status.js";
+
 const databases = { sqlite: { client: "sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true } };
 // Only use the disposable service databases created for this CI job.
 if (process.env.NPM_TEST_DB_PASSWORD) {
@@ -36,7 +38,7 @@ for (const [name, config] of Object.entries(databases)) {
 			table.increments("id");
 			table.string("password");
 		});
-		for (const table of ["stream", "proxy_host"]) {
+		for (const table of ["stream", "proxy_host", "certificate"]) {
 			await db.schema.createTable(table, (t) => t.increments("id"));
 			await db(table).insert({ id: 1 });
 		}
@@ -71,14 +73,17 @@ for (const [name, config] of Object.entries(databases)) {
 
 		await streams.up(db);
 		await limits.up(db);
+		await renewal.up(db);
 		assert.equal((await db("stream").first()).access_list_id, 0);
 		assert.equal((await db("proxy_host").first()).proxy_timeout, 0);
 		await db("stream").update({ access_list_id: 5 });
 		await db("proxy_host").update({ proxy_timeout: 30, client_max_body_size: 10 });
 		await streams.up(db);
 		await limits.up(db);
+		await renewal.up(db);
 		assert.equal((await db("stream").first()).access_list_id, 5);
 		assert.deepEqual({ ...(await db("proxy_host").first()) }, { id: 1, proxy_timeout: 30, client_max_body_size: 10 });
+		await renewal.down(db);
 		await streams.down(db);
 		await limits.down(db);
 		assert.equal(await db.schema.hasColumn("proxy_host", "proxy_timeout"), false);

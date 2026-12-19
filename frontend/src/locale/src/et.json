@@ -179,6 +179,30 @@
 	"certificate.not-in-use": {
 		"defaultMessage": "Ei ole kasutusel"
 	},
+	"certificate.renewal-status": {
+		"defaultMessage": "Uuendamise olek"
+	},
+	"certificate.last-attempt": {
+		"defaultMessage": "Viimane katse"
+	},
+	"certificate.last-success": {
+		"defaultMessage": "Viimane õnnestumine"
+	},
+	"certificate.last-error": {
+		"defaultMessage": "Viimane viga"
+	},
+	"certificate.next-try": {
+		"defaultMessage": "Järgmine katse"
+	},
+	"certificate.renew-now": {
+		"defaultMessage": "Uuenda kohe"
+	},
+	"certificate.test-renewal": {
+		"defaultMessage": "Testi uuendamist (--dry-run)"
+	},
+	"certificate.test-passed": {
+		"defaultMessage": "Uuendamise test õnnestus. Kasutusel olev sertifikaat ei muutunud."
+	},
 	"certificate.renew": {
 		"defaultMessage": "Uuenda sertifikaati"
 	},

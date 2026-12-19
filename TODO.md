@@ -22,10 +22,10 @@ Most important items from every section below, ranked by impact (security → th
 10. [x] Deleting a cert in use breaks all its hosts (#3465, #4288) → already blocked in our code
 
 ### P3: Your SSL renewal problem (Cloudflare)
-11. [ ] Read upstream #2881 workaround to find the real renewal fault
+11. [x] Investigate #2881 and keep HTTP-01 challenge tokens out of Force SSL redirects
 12. [x] Lock/queue certbot so runs don't clash ("Another instance of Certbot is already running", #2048)
-13. [x] Pre-install `certbot-dns-cloudflare` at certbot's version in the base image (docker-nginx-full PR #1). Still to do: pin the rest of the certbot stack
-14. [x] Renewal failures back off (1h→24h) and alert via `NPM_ALERT_WEBHOOK_URL` (Discord/Slack). Still to do: show renewal status on the Certificates page
+13. [x] Use bundled Cloudflare when available and pin Certbot dependencies to the installed base during plugin installs
+14. [x] Back off and alert on renewal failures. Show persisted renewal status, Renew now and Test renewal on Certificates
 15. [x] Real visitor IP behind Cloudflare: `NPM_REAL_IP_HEADER=CF-Connecting-IP`
 
 ### P4: Your port forwarding (Streams) problem
@@ -95,7 +95,7 @@ Goal: a themed lock page with a password box that, once unlocked, lets you into 
 
 ## 3. SSL renewal with Cloudflare DNS (certs expiring)
 
-Renewal lives in `backend/internal/certificate.js`: `processExpiringHosts()` runs every hour and renews Let's Encrypt certs expiring within 30 days. Failures are only logged, so certs quietly expire.
+Renewal runs hourly for certificates within 30 days of expiry. The Certificates page shows the latest real attempt and the next eligible retry.
 
 - [ ] Reproduce: Cloudflare DNS challenge cert, then force a renewal and check the logs in `/data/logs` and `/tmp/letsencrypt-log`
 - [ ] Check that the Cloudflare credentials file is still there and correct before each renewal (`renewLetsEncryptSslWithDnsChallenge`)
@@ -108,10 +108,10 @@ Renewal lives in `backend/internal/certificate.js`: `processExpiringHosts()` run
 
 ### Auto renewal checks
 - [ ] Make the check interval and the "renew X days before" setting configurable in Settings
-- [ ] Retry failed renewals with backoff, and record each attempt
-- [ ] Show renewal status on the Certificates page: last attempt, last success, last error, next try
+- [x] Retry with backoff and persist the latest attempt, success, error and next eligible time
+- [x] Show renewal status on the Certificates page: last attempt, last success, last error, next try
 - [ ] Notifications when renewal fails or a cert is under 7 days: Discord webhook (can reuse the Nekumi bot), email, ntfy
-- [ ] "Renew now" and "Test renewal" (`--dry-run`) buttons
+- [x] "Renew now" and "Test renewal" (`--dry-run`) buttons
 - [ ] Check the live cert served on 443 against the DB (catches "renewed but not loaded")
 
 ## 4. Fix port forwarding (Streams)
@@ -231,7 +231,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 
 #### Security bugs (fix first; checked against our code)
 - [x] **#4509** Restrict credentialed CORS to the UI and configured origins
-- [ ] **#5545 Custom cert private key printed in logs.** Still in our code: `writeCustomCert()` in `internal/certificate.js` does `logger.info("Writing Custom Certificate:", certificate)` with `meta.certificate_key` inside. Log only the id
+- [x] **#5545** Log only the custom certificate ID and omit credentials from renewal responses and audits
 - [x] **#4600** Migrate access-list passwords to APR1 and reuse hashes in htpasswd
 - [x] **#5549** HttpOnly UI cookies, client header and Bearer compatibility
 - [ ] #5207 Force-SSL redirect runs before the access list, leaking which hosts exist (PR #5208)
@@ -297,15 +297,17 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #5541 stream descriptions (PR #6049), #4829 empty port field, #5604 bind to a host IP, #4122/#2969/#5094/#4369/#5832/#2516/#3842/#4004/#4796 custom ports per host (PR #4127)
 
 #### Bugs: SSL / Let's Encrypt / Cloudflare (your expiring certs)
-- [ ] #2881 (33r, 72c) "Temp workaround for SSL certificate renewal bug": read the workaround; it shows the real renewal fault
+- [x] #2881 Serve real HTTP-01 tokens through the ACME webroot even with Force SSL
 - [ ] #2011 SSL certificate error (32r, 148c), #3324 internal error on new cert (21r, 82c), #2713 (75c), #396 renew Internal Error (73c), #1816 "Renew now" internal error (40c), #3979 auto-renew Internal Error, #1856, #2267 all renewals fail
-- [ ] #2048 **"Another instance of Certbot is already running"** → renewals and the hourly timer clash; add a lock + queue
+- [x] #2048 Serialize Certbot and prevent overlapping operations on the same credential file
 - [ ] #4636, #4635, #3305, #3599, #4625 **Cloudflare DNS challenge fails**; #3824 Cloudflare pip package "missing" though installed; #2381 cloudflare plugin install fails → pre-install plugin in base image (base TODO section 5)
-- [ ] #5719, #5606 `OpenSSL.crypto.X509Extension` error; #2440, #2997 `zope` missing; #4655 josepy error; #4641 huge pypi DNS traffic since 2.12.4; #4408 plugin wheel build fails; #5258 pip index env var → pin certbot stack in base image
+- [x] #5719, #5606, #4655 Preserve pinned Certbot, pyOpenSSL, cryptography and josepy versions during DNS plugin installs
+- [ ] #2440, #2997, #4641, #4408, #5258 Check other plugin installation and network issues
 - [ ] #3925, #3624 `expected /etc/letsencrypt/live/npm-N/cert.pem to be a symlink` (broken renewal conf); #3251 keeps renewing deleted certs; #4511 deleting + re-adding wildcard errors; #5202 API crash revoking expired cert
 - [ ] #3465, #4288, #4818 **Deleting a cert in use breaks all hosts** → block delete while in use
 - [ ] #184, #2950, #516 **SSL options (Force SSL, HTTP/2, HSTS) not saved on first create**
-- [ ] #1625 Internal error when Force SSL active; #4661 renewal fails with Force SSL + 443 blocked; #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
+- [x] #1625, #4661 Keep ACME challenges on HTTP when Force SSL is active
+- [ ] #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
 - [ ] #4415, #5635, #3863 IPv6 issues with Let's Encrypt; #3954 network unreachable to ACME
 - [ ] #4711 propagation seconds not applied; #3968 stale DNS credentials; #4450 cached credentials; #5655 credentials blank when editing
 - [ ] #5704 Saving before cert list loads issues duplicate certs; #2054, #6089 `nice_name` too long; #4370, #5113, #4416 cert shown "Inactive" when used on redirection hosts; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
@@ -361,7 +363,8 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #4262 Move the per-host `map` into the baked-in config once
 - [ ] #5881 Preserve forwarded Host; #5551 `use_http_host` flag; #3247 Host should be `$proxy_host`
 - [ ] #3929 Real IP from `X-Forwarded-For` instead of `X-Real-IP`; #3589, #3819 forwarded proto handling
-- [ ] #5208 Check access list before the force-SSL redirect; #2038, #3325, #4275, #5117 `force-ssl.conf` fixes
+- [x] #2038 Exempt HTTP-01 tokens from Force SSL
+- [ ] #5208 Check access list before the force-SSL redirect; #3325, #4275, #5117 `force-ssl.conf` fixes
 - [ ] #2816 Include custom config inside `location /`
 - [ ] #5914 Recreate `/tmp/nginx/body` before `nginx -t`
 - [ ] #6101 Reload nginx after the first IP ranges fetch

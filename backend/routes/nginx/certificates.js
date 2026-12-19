@@ -291,9 +291,15 @@ router
 	.post(async (req, res, next) => {
 		req.setTimeout(900000); // 15 minutes timeout
 		try {
-			const result = await internalCertificate.renew(res.locals.access, {
-				id: Number.parseInt(req.params.certificate_id, 10),
-			});
+			const mode = req.query.dry_run;
+			if (mode !== undefined && mode !== "true" && mode !== "false") {
+				throw new errs.ValidationError("dry_run must be true or false");
+			}
+			const result = await internalCertificate.renew(
+				res.locals.access,
+				{ id: Number.parseInt(req.params.certificate_id, 10) },
+				{ dryRun: mode === "true" },
+			);
 			res.status(200).send(result);
 		} catch (err) {
 			debug(logger, `${req.method.toUpperCase()} ${req.path}: ${err}`);

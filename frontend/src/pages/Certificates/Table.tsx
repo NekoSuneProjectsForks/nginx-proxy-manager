@@ -21,7 +21,7 @@ interface Props {
 	isFiltered?: boolean;
 	isFetching?: boolean;
 	onDelete?: (id: number) => void;
-	onRenew?: (id: number) => void;
+	onRenew?: (id: number, dryRun?: boolean) => void;
 	onDownload?: (id: number) => void;
 }
 export default function Table({ data, isFetching, onDelete, onRenew, onDownload, isFiltered }: Props) {
@@ -74,6 +74,26 @@ export default function Table({ data, isFetching, onDelete, onRenew, onDownload,
 					return <T id={r.provider} />;
 				},
 			}),
+			columnHelper.display({
+				id: "renewal",
+				header: intl.formatMessage({ id: "certificate.renewal-status" }),
+				cell: (info: { row: { original: Certificate } }) => {
+					const cert = info.row.original;
+					if (cert.provider !== "letsencrypt") return null;
+					const status = cert.renewalStatus;
+					const date = (value?: string | null) => value ? new Date(value).toLocaleString() : "?";
+					return (
+						<div className="small">
+							<div><T id="certificate.last-attempt" /> {date(status?.lastAttempt)}</div>
+							<div><T id="certificate.last-success" /> {date(status?.lastSuccess)}</div>
+							<div><T id="certificate.next-try" /> {date(status?.nextTry)}</div>
+							<div className={status?.lastError ? "text-danger text-wrap" : ""}>
+								<T id="certificate.last-error" /> {status?.lastError || "?"}
+							</div>
+						</div>
+					);
+				},
+			}),
 			columnHelper.accessor((row: any) => row.expiresOn, {
 				id: "expiresOn",
 				header: intl.formatMessage({ id: "column.expires" }),
@@ -117,18 +137,19 @@ export default function Table({ data, isFetching, onDelete, onRenew, onDownload,
 										data={{ id: info.row.original.id }}
 									/>
 								</span>
-								<a
-									className="dropdown-item"
-									href="#"
-									onClick={(e) => {
-										e.preventDefault();
-										onRenew?.(info.row.original.id);
-									}}
-								>
-									<IconRefresh size={16} />
-									<T id="action.renew" />
-								</a>
 								<HasPermission section={CERTIFICATES} permission={MANAGE} hideError>
+									{info.row.original.provider === "letsencrypt" && (
+										<>
+											<button type="button" className="dropdown-item" onClick={() => onRenew?.(info.row.original.id)}>
+												<IconRefresh size={16} />
+												<T id="certificate.renew-now" />
+											</button>
+											<button type="button" className="dropdown-item" onClick={() => onRenew?.(info.row.original.id, true)}>
+												<IconRefresh size={16} />
+												<T id="certificate.test-renewal" />
+											</button>
+										</>
+									)}
 									<a
 										className="dropdown-item"
 										href="#"

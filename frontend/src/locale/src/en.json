@@ -179,6 +179,30 @@
 	"certificate.not-in-use": {
 		"defaultMessage": "Not Used"
 	},
+	"certificate.renewal-status": {
+		"defaultMessage": "Renewal status"
+	},
+	"certificate.last-attempt": {
+		"defaultMessage": "Last attempt"
+	},
+	"certificate.last-success": {
+		"defaultMessage": "Last success"
+	},
+	"certificate.last-error": {
+		"defaultMessage": "Last error"
+	},
+	"certificate.next-try": {
+		"defaultMessage": "Next try"
+	},
+	"certificate.renew-now": {
+		"defaultMessage": "Renew now"
+	},
+	"certificate.test-renewal": {
+		"defaultMessage": "Test renewal (--dry-run)"
+	},
+	"certificate.test-passed": {
+		"defaultMessage": "Test renewal succeeded. The live certificate is unchanged."
+	},
 	"certificate.renew": {
 		"defaultMessage": "Renew Certificate"
 	},

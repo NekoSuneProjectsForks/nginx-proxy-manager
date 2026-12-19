@@ -110,6 +110,30 @@
 	"certificate.not-in-use": {
 		"defaultMessage": "Não Utilizado"
 	},
+	"certificate.renewal-status": {
+		"defaultMessage": "Estado da renovação"
+	},
+	"certificate.last-attempt": {
+		"defaultMessage": "Última tentativa"
+	},
+	"certificate.last-success": {
+		"defaultMessage": "Última renovação bem-sucedida"
+	},
+	"certificate.last-error": {
+		"defaultMessage": "Último erro"
+	},
+	"certificate.next-try": {
+		"defaultMessage": "Próxima tentativa"
+	},
+	"certificate.renew-now": {
+		"defaultMessage": "Renovar agora"
+	},
+	"certificate.test-renewal": {
+		"defaultMessage": "Testar renovação (--dry-run)"
+	},
+	"certificate.test-passed": {
+		"defaultMessage": "Teste concluído com sucesso. O certificado em uso não foi alterado."
+	},
 	"certificate.renew": {
 		"defaultMessage": "Renovar Certificado"
 	},
