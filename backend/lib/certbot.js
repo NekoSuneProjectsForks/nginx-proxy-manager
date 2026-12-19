@@ -23,11 +23,11 @@ export const certbotPins = (installed) => {
  * @returns {Object}
  */
 const installPlugin = async (pluginKey) => {
-	if (typeof dnsPlugins[pluginKey] === "undefined") {
+	if (!Object.hasOwn(dnsPlugins, pluginKey)) {
 		throw new errs.ItemNotFoundError(pluginKey);
 	}
 
-	const plugin = dnsPlugins[pluginKey];
+	const plugin = { ...dnsPlugins[pluginKey] };
 	logger.start(`Installing ${pluginKey}...`);
 
 	plugin.version = plugin.version.replace(/{{certbot-version}}/g, process.env.CERTBOT_VERSION);

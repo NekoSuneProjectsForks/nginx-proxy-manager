@@ -99,8 +99,8 @@ Goal: a themed lock page with a password box that, once unlocked, lets you into 
 Renewal runs hourly for certificates within 30 days of expiry. The Certificates page shows the latest real attempt and the next eligible retry.
 
 - [ ] Reproduce: Cloudflare DNS challenge cert, then force a renewal and check the logs in `/data/logs` and `/tmp/letsencrypt-log`
-- [ ] Check that the Cloudflare credentials file is still there and correct before each renewal (`renewLetsEncryptSslWithDnsChallenge`)
-- [ ] Check the propagation wait (`propagation_seconds`); Cloudflare sometimes needs longer
+- [x] Check that the Cloudflare credentials file is still there and correct before each renewal (`renewLetsEncryptSslWithDnsChallenge`)
+- [x] Check the propagation wait (`propagation_seconds`); Cloudflare sometimes needs longer
 - [ ] Check that the token has `Zone:DNS:Edit` and `Zone:Zone:Read` for every zone on the cert; show a clear error if not
 - [ ] After renewal, read the real expiry from `fullchain.pem` and verify nginx was reloaded (if `reloadAfterRenew()` fails, the old cert stays in use)
 - [ ] Startup check: sync `expires_on` in the DB with the actual cert files (they can drift)
@@ -302,7 +302,8 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [x] Keep live hosts running during DNS issuance and restore HTTP host configs before the final reload on success or failure
 - [ ] #2011 SSL certificate error (32r, 148c), #3324 internal error on new cert (21r, 82c), #2713 (75c), #396 renew Internal Error (73c), #1816 "Renew now" internal error (40c), #3979 auto-renew Internal Error, #1856, #2267 all renewals fail
 - [x] #2048 Serialize Certbot and prevent overlapping operations on the same credential file
-- [ ] #4636, #4635, #3305, #3599, #4625 **Cloudflare DNS challenge fails**; #3824 Cloudflare pip package "missing" though installed; #2381 cloudflare plugin install fails → pre-install plugin in base image (base TODO section 5)
+- [x] #4636, #2381 Use the bundled matching Cloudflare plugin without a runtime install
+- [ ] #4635, #3305, #3599, #4625, #3824 Verify provider-specific API and import failures against live services
 - [x] #5719, #5606, #4655 Preserve pinned Certbot, pyOpenSSL, cryptography and josepy versions during DNS plugin installs
 - [ ] #2440, #2997, #4641, #4408, #5258 Check other plugin installation and network issues
 - [ ] #3925, #3624 `expected /etc/letsencrypt/live/npm-N/cert.pem to be a symlink` (broken renewal conf); #3251 keeps renewing deleted certs; #4511 deleting + re-adding wildcard errors; #5202 API crash revoking expired cert
@@ -310,8 +311,11 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #184, #2950, #516 **SSL options (Force SSL, HTTP/2, HSTS) not saved on first create**
 - [x] #1625, #4661 Keep ACME challenges on HTTP when Force SSL is active
 - [ ] #3944 don't pass `dns,http` when DNS challenge not used; #5698 GeoIP blocks HTTP renewal; #5561 `ssl_verify_client on` blocks ACME; #4500 can't disable `.well-known` protection; #210 `.well-known` not passed to backend (MTA-STS)
-- [ ] #4415, #5635, #3863 IPv6 issues with Let's Encrypt; #3954 network unreachable to ACME
-- [ ] #4711 propagation seconds not applied; #3968 stale DNS credentials; #4450 cached credentials; #5655 credentials blank when editing
+- [x] #3954 Distinguish container connectivity failures from incoming HTTP challenge failures
+- [ ] #4415, #5635, #3863 Investigate IPv6 routing with live ACME validation
+- [x] #4711 Pass explicit propagation seconds to Certbot on issuance, renewal and dry runs (including zero)
+- [x] #3968 Refresh credentials inside the Certbot queue and preserve legacy file-only credentials
+- [ ] #4450, #5655 Reusable credential references and a saved-credentials indicator without exposing secrets
 - [x] #2054, #6089 Bound generated `nice_name` to 255 characters while retaining every domain
 - [ ] #5704 Saving before cert list loads issues duplicate certs; #4370, #5113, #4416 cert shown "Inactive" when used on redirection hosts; #5135 expiry date timezone; #5849 domain name changed; #4929, #5373 hyphen in FQDN fails; #4562 domain pattern too strict
 - [ ] #4140, #4155, #4457, #3752 wrong cert / "unrecognized name"; #4352, #2875 host offline when cert assigned; #5021 dead host ignores SSL

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import knex from "knex";
+import error from "../lib/error.js";
 import { up } from "../migrations/20261219120000_certificate_renewal_status.js";
 
 test("renewal only updates live dates and reloads after a real success", async (t) => {
@@ -111,4 +116,36 @@ test("renewal only updates live dates and reloads after a real success", async (
 			]);
 		});
 	}
+
+	await t.test("Cloudflare dry runs use fresh credentials, propagation and sanitized errors", async (t) => {
+		const dir = fs.mkdtempSync(path.join(tmpdir(), "npm-dns-"));
+		t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+		const file = path.join(dir, "credentials");
+		t.mock.method(cert, "getCredentialsPath", () => file);
+		const secret = randomUUID();
+		const credentials = `dns_cloudflare_api_token = ${secret}`;
+		const meta = {
+			dns_challenge: true,
+			dns_provider: "cloudflare",
+			dns_provider_credentials: credentials,
+			propagation_seconds: 123,
+		};
+		await db("certificate").where({ id: 1 }).update({ meta: JSON.stringify(meta) });
+		fs.writeFileSync(file, "outdated");
+		t.mock.method(utils, "execFile", async (_, args) => {
+			assert.ok(args.includes("--dry-run"));
+			assert.equal(args[args.indexOf("--dns-cloudflare-credentials") + 1], file);
+			assert.equal(args[args.indexOf("--dns-cloudflare-propagation-seconds") + 1], "123");
+			assert.equal(fs.readFileSync(file, "utf8"), credentials);
+			if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+			throw new error.CommandError(`Cloudflare: 9109 Invalid access token ${secret}`, 1);
+		});
+		await assert.rejects(cert.renew(access, { id: 1 }, { dryRun: true }), (err) => {
+			assert.match(err.message, /Cloudflare rejected/);
+			assert.ok(!err.message.includes(secret));
+			return true;
+		});
+		assert.ok(!fs.existsSync(file));
+		await db("certificate").where({ id: 1 }).update({ meta: row.meta });
+	});
 });

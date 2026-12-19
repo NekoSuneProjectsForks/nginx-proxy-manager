@@ -10,6 +10,7 @@ import dnsPlugins from "../certbot/dns-plugins.json" with { type: "json" };
 import { sendAlert } from "../lib/alerts.js";
 import { installPlugin } from "../lib/certbot.js";
 import { useLetsencryptServer, useLetsencryptStaging } from "../lib/config.js";
+import { dnsOptions, withDnsCredentials } from "../lib/dns-challenge.js";
 import error from "../lib/error.js";
 import { failedStatus, renewalMode, withRenewalLock } from "../lib/renewal.js";
 import utils from "../lib/utils.js";
@@ -76,12 +77,20 @@ const certbotHints = [
 		// "Error determining zone_id: 9109 Invalid access token."
 		/: (6003|6111|9103|9109|10000) [A-Za-z]|Invalid request headers|Invalid access token|Authentication error/i,
 		() =>
-			"Cloudflare rejected the API token. Check the token value and that it has Zone > DNS > Edit for this domain's zone.",
+			"Cloudflare rejected the API token. Check the token value and that it has Zone > DNS > Edit and Zone > Zone > Read for every zone on this certificate.",
 		"cloudflare",
 	],
 	[
 		/NXDOMAIN|DNS problem/i,
 		() => "Let's Encrypt could not look up the domain. Check the DNS records of every domain on the certificate.",
+	],
+	[
+		/Network is unreachable|No route to host|Failed to establish a new connection|NameResolutionError/i,
+		() => "Certbot could not reach an external service. Check container DNS, outbound HTTPS and IPv4/IPv6 routing.",
+	],
+	[
+		/Incorrect TXT record|No TXT record found/i,
+		() => "Check the authoritative DNS zone and increase the DNS propagation wait before retrying.",
 	],
 	[
 		/Timeout during connect|Connection refused|Invalid response from/i,
@@ -176,9 +185,17 @@ const queueCertbot = (fn) => {
 	return run;
 };
 
-const runCertbot = async (args, opts, dnsProvider, credentials) => {
+const runCertbot = async (args, opts, dnsProvider, stored, file) => {
+	let credentials = stored;
 	try {
-		return await queueCertbot(() => utils.execFile(certbotCommand, args, opts));
+		return await queueCertbot(() => {
+			const run = () => utils.execFile(certbotCommand, args, opts);
+			if (!file) return run();
+			return withDnsCredentials(file, dnsProvider, stored, (active) => {
+				credentials = active;
+				return run();
+			});
+		});
 	} catch (err) {
 		if (err instanceof error.CommandError) {
 			const secrets = credentialValues(credentials);
@@ -1132,19 +1149,16 @@ const internalCertificate = {
 	 * @returns {Promise}
 	 */
 	requestLetsEncryptSslWithDnsChallenge: async (certificate, email) => {
+		if (!certificate.meta.dns_provider_credentials?.trim() && certificate.meta.dns_provider !== "route53") {
+			throw new error.ValidationError("DNS credentials are required to issue a certificate");
+		}
 		await installPlugin(certificate.meta.dns_provider);
 		const dnsPlugin = dnsPlugins[certificate.meta.dns_provider];
 		logger.info(
 			`Requesting LetsEncrypt certificates via ${dnsPlugin.name} for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
 		);
 
-		const credentialsLocation = `/etc/letsencrypt/credentials/credentials-${certificate.id}`;
-		fs.mkdirSync("/etc/letsencrypt/credentials", { recursive: true });
-		fs.writeFileSync(credentialsLocation, certificate.meta.dns_provider_credentials, { mode: 0o600 });
-
-		// Whether the plugin has a --<name>-credentials argument
-		const hasConfigArg = certificate.meta.dns_provider !== "route53";
-
+		const credentialsLocation = internalCertificate.getCredentialsPath(certificate.id);
 		const args = [
 			"certonly",
 			"-n", // non-interactive
@@ -1167,16 +1181,7 @@ const internalCertificate = {
 			dnsPlugin.full_plugin_name,
 		];
 
-		if (hasConfigArg) {
-			args.push(`--${dnsPlugin.full_plugin_name}-credentials`, credentialsLocation);
-		}
-		// The route53 plugin waits for the change through the AWS API and has no propagation option
-		if (certificate.meta.propagation_seconds !== undefined && certificate.meta.dns_provider !== "route53") {
-			args.push(
-				`--${dnsPlugin.full_plugin_name}-propagation-seconds`,
-				certificate.meta.propagation_seconds.toString(),
-			);
-		}
+		args.push(...dnsOptions(certificate.meta, credentialsLocation));
 
 		// Add key-type parameter if specified
 		if (certificate.meta?.key_type) {
@@ -1188,27 +1193,13 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
-		try {
-			const result = await runCertbot(
-				args,
-				adds.opts,
-				certificate.meta.dns_provider,
-				certificate.meta.dns_provider_credentials,
-			);
-			logger.info(result);
-			return result;
-		} finally {
-			// Remove the credentials file whether certbot succeeded or failed.
-			//
-			// This cleanup used to sit in a catch block, so it only ran when issuance FAILED.
-			// A certificate that issued successfully left its DNS provider API credentials in
-			// /etc/letsencrypt/credentials for the entire life of that certificate. Nothing
-			// reads the file between certbot runs, so there is no reason to keep it:
-			// renewLetsEncryptSslWithDnsChallenge() writes it again immediately before each
-			// renewal.
-			//
-			fs.rmSync(credentialsLocation, { force: true });
-		}
+		return runCertbot(
+			args,
+			adds.opts,
+			certificate.meta.dns_provider,
+			certificate.meta.dns_provider_credentials,
+			credentialsLocation,
+		);
 	},
 
 	/**
@@ -1349,42 +1340,10 @@ const internalCertificate = {
 			`Renewing LetsEncrypt certificates via ${dnsPlugin.name} for Cert #${certificate.id}: ${certificate.domain_names.join(", ")}`,
 		);
 
-		// certbot reads the DNS credentials back from the path recorded in the renewal config
-		// it wrote at issuance time, for example:
-		//
-		//     authenticator = dns-cloudflare
-		//     dns_cloudflare_credentials = /etc/letsencrypt/credentials/credentials-27
-		//
-		// so the file has to be present for the duration of this run. Write it here and remove
-		// it again below rather than leaving it on disk between renewals.
-		//
-		// Leaving it is an avoidable exposure. Anything running as root - a compromised
-		// process, a script, malware - can read the token and use it to issue valid Let's
-		// Encrypt certificates for the domain. Those certificates are genuinely trusted, so
-		// traffic presented with them passes TLS inspection, IDS/IPS and DLP that would
-		// otherwise flag it, and an exfiltration path built on them looks like ordinary
-		// HTTPS. The exposure window should be one certbot run, not the life of the
-		// certificate.
-		//
-		// The value is not on the certificate object we were handed: renew() sources that from
-		// internalCertificate.get(), which pipes the row through utils.omitRow(omissions()) so
-		// meta.dns_provider_credentials can never travel out over the API. Read the row from
-		// the model directly to get at it.
-		const row = await certificateModel.query().where("id", certificate.id).first();
-		const credentials = row?.meta?.dns_provider_credentials;
-		const credentialsLocation = `/etc/letsencrypt/credentials/credentials-${certificate.id}`;
-
-		if (credentials) {
-			fs.mkdirSync("/etc/letsencrypt/credentials", { recursive: true });
-			fs.writeFileSync(credentialsLocation, credentials, { mode: 0o600 });
-		} else {
-			// Nothing stored to write. A certificate issued under the previous behaviour may
-			// still have its file on disk; leave it be and let certbot decide. Throwing here
-			// would break a renewal that would otherwise have succeeded.
-			logger.warn(
-				`No stored DNS credentials for Cert #${certificate.id}; relying on any existing ${credentialsLocation}`,
-			);
-		}
+		// API rows omit credentials. Refresh from storage for every renewal and dry run.
+		const row = await certificateModel.query().where({ id: certificate.id, is_deleted: 0 }).first();
+		if (!row) throw new error.ItemNotFoundError(certificate.id);
+		const credentialsLocation = internalCertificate.getCredentialsPath(certificate.id);
 
 		const args = [
 			"renew",
@@ -1403,7 +1362,7 @@ const internalCertificate = {
 			"--no-random-sleep-on-renew",
 		];
 
-		// Add key-type parameter if specified
+		args.push(...dnsOptions(row.meta, credentialsLocation));
 		if (certificate.meta?.key_type) {
 			args.push("--key-type", certificate.meta.key_type);
 		}
@@ -1413,19 +1372,7 @@ const internalCertificate = {
 
 		logger.info(`Command: ${certbotCommand} ${args ? args.join(" ") : ""}`);
 
-		try {
-			const result = await runCertbot(args, adds.opts, certificate.meta.dns_provider, credentials);
-			logger.info(result);
-			return result;
-		} finally {
-			// Only clean up a file we put there ourselves. If `credentials` came back empty we
-			// wrote nothing, and an older file left on disk by the previous behaviour is the
-			// only thing keeping that certificate renewable - deleting it would break the next
-			// run for no gain.
-			if (credentials) {
-				fs.rmSync(credentialsLocation, { force: true });
-			}
-		}
+		return runCertbot(args, adds.opts, row.meta.dns_provider, row.meta.dns_provider_credentials, credentialsLocation);
 	},
 
 	/**
@@ -1673,6 +1620,8 @@ const internalCertificate = {
 
 		return { args: args, opts: opts };
 	},
+
+	getCredentialsPath: (id) => `/etc/letsencrypt/credentials/credentials-${id}`,
 
 	getLiveCertPath: (certificateId) => {
 		return `/etc/letsencrypt/live/npm-${certificateId}`;
