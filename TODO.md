@@ -12,6 +12,7 @@ Most important items from every section below, ranked by impact (security → th
 4. [x] JWT in `localStorage` (#5549) → HttpOnly SameSite=Strict cookie, UI requests marked with `X-NPM-Client` (CSRF check), `DELETE /api/tokens` logs out
 5. [x] Wire the build to `ghcr.io/nekosuneprojectsforks/nginx-full:certbot-node` through `NPM_BASE_IMAGE` (fork patches nginx to 1.31.10)
 - [ ] Publish the base, set the variable and verify both NPM architectures use the published image
+- [x] Build a local preview with the pinned fork on both PR runners and test GeoIP through the running app before exporting it
 6. [x] Admin UI lock-down: `NPM_ADMIN_ALLOWED_IPS` allowlist, `NPM_REQUIRE_2FA=admins|all`, docs for binding port 81 to localhost/LAN (docs → Advanced Config → Securing the Admin UI)
 - [x] Clear legacy sessions, keep optional startup features off by default and document admin recovery
 

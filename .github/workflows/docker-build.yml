@@ -111,6 +111,68 @@ jobs:
           path: frontend/dist
           retention-days: 1
 
+  # Test the unpublished fork together with this branch without granting package write access.
+  preview:
+    if: github.event_name == 'pull_request' && github.head_ref == 'docs/todo' && github.event.pull_request.head.repo.full_name == github.repository && !vars.NPM_BASE_IMAGE
+    needs: [backend, frontend]
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      BASE_REVISION: e8a37fbd8c89eb97bc7027c45c95c68b77e0bb88
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: NekoSuneProjectsForks/docker-nginx-full
+          ref: ${{ env.BASE_REVISION }}
+          path: preview-base
+          persist-credentials: false
+      - run: test "$(git -C preview-base rev-parse HEAD)" = "$BASE_REVISION"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/bake-action@4a9a8d494466d37134e2bfca2d3a8de8fb2681ad # v5
+        with:
+          workdir: preview-base
+          files: docker/docker-bake.hcl
+          targets: certbot-node
+          load: true
+          set: |
+            *.platform=linux/${{ matrix.arch }}
+            *.cache-from=type=gha,scope=preview-${{ matrix.arch }}
+            *.cache-to=type=gha,mode=max,scope=preview-${{ matrix.arch }}
+            certbot-node.tags=npm-base:preview
+      - name: Build and start the combined image
+        run: |
+          docker buildx build --builder default --load -f docker/Dockerfile -t npm:preview \
+            --build-arg BASE_IMAGE=npm-base:preview \
+            --build-arg BUILD_VERSION="${{ needs.frontend.outputs.version }}" \
+            --build-arg BUILD_COMMIT="${{ needs.frontend.outputs.commit }}" \
+            --build-arg BUILD_DATE="${{ needs.frontend.outputs.date }}" .
+          bash scripts/ci/protection-smoke.sh npm:preview
+          docker save npm:preview | gzip -1 > npm-preview.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: npm-preview-${{ matrix.arch }}
+          path: npm-preview.tar.gz
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+
   # Each architecture builds natively (arm64 under QEMU crashed in yarn install, exit 132)
   build:
     needs: [backend, frontend]
