@@ -14,6 +14,7 @@ set -e
 #   NPM_GEOIP_DB             path to a MaxMind GeoLite2-Country .mmdb, e.g. /data/geoip/GeoLite2-Country.mmdb
 #   NPM_GEOIP_BLOCK          country codes to refuse, e.g. "CN,RU"      (needs NPM_GEOIP_DB)
 #   NPM_GEOIP_ALLOW          only these countries get in, e.g. "GB,US"  (needs NPM_GEOIP_DB; wins over BLOCK)
+#   NPM_GEOIP_HOSTS          optional exact domains or *.example.com to apply the country policy to
 #   NPM_AUTOBAN              "true": ban IPs that get too many error answers (404 scans, 403, 429, ...)
 #   NPM_AUTOBAN_THRESHOLD    error answers allowed per window before a ban (default 30)
 #   NPM_AUTOBAN_WINDOW       window in seconds (default 60)
@@ -33,7 +34,7 @@ GEOIP_MODULE_FILE="/etc/nginx/modules/npm-geoip2.conf"
 LUA_CONF_FILE="/etc/nginx/lua/npm_protect_conf.lua"
 rm -f "$HTTP_FILE" "$SERVER_FILE" "$GEOIP_MODULE_FILE" "$LUA_CONF_FILE"
 
-if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}" ]]; then
+if [[ -z "${NPM_BLOCKED_IPS:-}${NPM_GEOIP_HOSTS:-}${NPM_GEOIP_ALLOW:-}${NPM_GEOIP_BLOCK:-}${NPM_RATE_LIMIT:-}${NPM_CONN_LIMIT:-}${NPM_AUTOBAN:-}${NPM_BOT_CHALLENGE:-}" ]]; then
 	return 0
 fi
 log_info 'Protection settings ...'
@@ -55,10 +56,11 @@ ip_list() {
 # Prints validated 2-letter country codes, upper case, one per line
 country_list() {
 	local name="$1" value="$2" cc
+	[[ "$value" != *$'\n'* && "$value" != *, ]] || log_fatal "Invalid country list"
 	IFS=',' read -ra _ccs <<< "$value"
 	for cc in "${_ccs[@]}"; do
 		cc="$(echo "$cc" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
-		[ -z "$cc" ] && continue
+		[ -n "$cc" ] || log_fatal "Empty country code"
 		if ! [[ "$cc" =~ ^[A-Z]{2}$ ]]; then
 			log_fatal "${name}: '${cc}' is not a 2-letter country code"
 		fi
@@ -78,17 +80,19 @@ SERVER=""
 
 # Trusted IPs: never limited or blocked
 HTTP+="geo \$npm_trusted {\n\tdefault 0;\n\t127.0.0.1/32 1;\n\t::1/128 1;\n"
-while read -r ip; do [ -n "$ip" ] && HTTP+="\t${ip} 1;\n"; done < <(ip_list NPM_TRUSTED_IPS "${NPM_TRUSTED_IPS:-}")
+validated_list="$(ip_list NPM_TRUSTED_IPS "${NPM_TRUSTED_IPS:-}")" || log_fatal "Invalid NPM_TRUSTED_IPS"
+while read -r ip; do [ -n "$ip" ] && HTTP+="\t${ip} 1;\n"; done <<< "$validated_list"
 HTTP+="}\n"
-# Requests from trusted IPs get an empty key, which limit_req/limit_conn don't count
-HTTP+="map \$npm_trusted \$npm_limit_key {\n\t1 \"\";\n\tdefault \$binary_remote_addr;\n}\n"
 # Let's Encrypt HTTP-01 challenges must never be blocked, or renewals fail
 HTTP+="map \$uri \$npm_acme {\n\t~^/[.]well-known/acme-challenge/[A-Za-z0-9_-]+\$ 1;\n\tdefault 0;\n}\n"
+# Requests from trusted IPs get an empty key, which limit_req/limit_conn don't count
+HTTP+="map \"\$npm_trusted:\$npm_acme\" \$npm_limit_key {\n\t\"0:0\" \$binary_remote_addr;\n\tdefault \"\";\n}\n"
 ENABLED=0
 
 if [ -n "${NPM_BLOCKED_IPS:-}" ]; then
 	HTTP+="geo \$npm_blocked_raw {\n\tdefault 0;\n"
-	while read -r ip; do [ -n "$ip" ] && HTTP+="\t${ip} 1;\n"; done < <(ip_list NPM_BLOCKED_IPS "$NPM_BLOCKED_IPS")
+	validated_list="$(ip_list NPM_BLOCKED_IPS "$NPM_BLOCKED_IPS")" || log_fatal "Invalid NPM_BLOCKED_IPS"
+	while read -r ip; do [ -n "$ip" ] && HTTP+="\t${ip} 1;\n"; done <<< "$validated_list"
 	HTTP+="}\n"
 	HTTP+="map \"\$npm_blocked_raw:\$npm_trusted\" \$npm_blocked {\n\t\"1:0\" 1;\n\tdefault 0;\n}\n"
 	# 444 closes the connection without an answer
@@ -97,11 +101,14 @@ if [ -n "${NPM_BLOCKED_IPS:-}" ]; then
 	log_info "Blocked IPs: ${NPM_BLOCKED_IPS}"
 fi
 
+if [ -n "${NPM_GEOIP_HOSTS:-}" ] && [ -z "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
+	log_fatal "NPM_GEOIP_HOSTS requires NPM_GEOIP_BLOCK or NPM_GEOIP_ALLOW"
+fi
 if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
 	if [ -z "${NPM_GEOIP_DB:-}" ] || [ ! -f "${NPM_GEOIP_DB}" ]; then
-		log_error "NPM_GEOIP_BLOCK/NPM_GEOIP_ALLOW need NPM_GEOIP_DB pointing at a GeoLite2-Country .mmdb file; country blocking is OFF"
+		log_fatal "Country filtering requires NPM_GEOIP_DB pointing at a readable GeoLite2-Country .mmdb file"
 	elif [ ! -f /usr/lib/nginx/modules/ngx_http_geoip2_module.so ]; then
-		log_error "The geoip2 nginx module isn't in this image; country blocking is OFF"
+		log_fatal "Country filtering requires the HTTP GeoIP2 module"
 	else
 		if ! [[ "$NPM_GEOIP_DB" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
 			log_fatal "NPM_GEOIP_DB must be a plain absolute path"
@@ -110,21 +117,45 @@ if [ -n "${NPM_GEOIP_BLOCK:-}${NPM_GEOIP_ALLOW:-}" ]; then
 			echo "load_module /usr/lib/nginx/modules/ngx_http_geoip2_module.so;" > "$GEOIP_MODULE_FILE"
 		fi
 		HTTP+="geoip2 ${NPM_GEOIP_DB} {\n\tauto_reload 24h;\n\t\$npm_country country iso_code;\n}\n"
+		if [ -n "${NPM_GEOIP_HOSTS:-}" ]; then
+			# Match the requested hostname, including individual aliases within one NPM host.
+			HTTP+="map \$host \$npm_geo_scope {\n\thostnames;\n\tdefault 0;\n"
+			[[ "$NPM_GEOIP_HOSTS" != *$'\n'* && "$NPM_GEOIP_HOSTS" != *, ]] || log_fatal "Invalid NPM_GEOIP_HOSTS list"
+			IFS=',' read -ra geo_hosts <<< "$NPM_GEOIP_HOSTS"
+			geo_label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+			for host in "${geo_hosts[@]}"; do
+				host="${host,,}"
+				host="${host#"${host%%[![:space:]]*}"}"
+				host="${host%"${host##*[![:space:]]}"}"
+				if (( ${#host} > 253 )) || ! [[ "$host" =~ ^(\*\.)?${geo_label}(\.${geo_label})+$ ]]; then
+					log_fatal "NPM_GEOIP_HOSTS expects domains such as app.example.com or *.example.org"
+				fi
+				HTTP+="\t${host} 1;\n"
+			done
+			HTTP+="}\n"
+		fi
 		HTTP+="map \$npm_country \$npm_country_blocked {\n"
 		# Unknown country (private/LAN addresses) is never blocked
 		HTTP+="\t\"\" 0;\n"
 		if [ -n "${NPM_GEOIP_ALLOW:-}" ]; then
-			while read -r cc; do [ -n "$cc" ] && HTTP+="\t${cc} 0;\n"; done < <(country_list NPM_GEOIP_ALLOW "$NPM_GEOIP_ALLOW")
+			validated_list="$(country_list NPM_GEOIP_ALLOW "$NPM_GEOIP_ALLOW")" || log_fatal "Invalid NPM_GEOIP_ALLOW"
+			while read -r cc; do [ -n "$cc" ] && HTTP+="\t${cc} 0;\n"; done <<< "$validated_list"
 			HTTP+="\tdefault 1;\n"
 			log_info "Only these countries allowed: ${NPM_GEOIP_ALLOW}"
 		else
-			while read -r cc; do [ -n "$cc" ] && HTTP+="\t${cc} 1;\n"; done < <(country_list NPM_GEOIP_BLOCK "$NPM_GEOIP_BLOCK")
+			validated_list="$(country_list NPM_GEOIP_BLOCK "$NPM_GEOIP_BLOCK")" || log_fatal "Invalid NPM_GEOIP_BLOCK"
+			while read -r cc; do [ -n "$cc" ] && HTTP+="\t${cc} 1;\n"; done <<< "$validated_list"
 			HTTP+="\tdefault 0;\n"
 			log_info "Blocked countries: ${NPM_GEOIP_BLOCK}"
 		fi
 		HTTP+="}\n"
 		HTTP+="map \"\$npm_country_blocked:\$npm_trusted:\$npm_acme\" \$npm_geo_blocked {\n\t\"1:0:0\" 1;\n\tdefault 0;\n}\n"
-		SERVER+="if (\$npm_geo_blocked) {\n\treturn 403;\n}\n"
+		if [ -n "${NPM_GEOIP_HOSTS:-}" ]; then
+			HTTP+="map \"\$npm_geo_scope:\$npm_geo_blocked\" \$npm_geo_denied {\n\t\"1:1\" 1;\n\tdefault 0;\n}\n"
+			SERVER+="if (\$npm_geo_denied) {\n\treturn 403;\n}\n"
+		else
+			SERVER+="if (\$npm_geo_blocked) {\n\treturn 403;\n}\n"
+		fi
 		ENABLED=1
 	fi
 fi

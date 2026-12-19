@@ -37,6 +37,7 @@ Most important items from every section below, ranked by impact (security → th
 ### P5: Protection (DDoS / bots / exploits)
 19. [x] Rate + connection limits for all hosts: `NPM_RATE_LIMIT`, `NPM_CONN_LIMIT`, `NPM_TRUSTED_IPS`. Still to do: per-host values in the UI (PR #5184)
 20. [ ] ~~Static IP blocklist (`NPM_BLOCKED_IPS`) and country blocking (`NPM_GEOIP_BLOCK`/`NPM_GEOIP_ALLOW`)~~ done. Still to do: automatic banning + ban list page (PR #6102)
+- [x] Scope GeoIP allow/block to selected names and wildcard subdomains with NPM_GEOIP_HOSTS, including aliases on a single host
 21. [x] Bot challenge page (`NPM_BOT_CHALLENGE`, JS proof-of-work) + automatic banning (`NPM_AUTOBAN`). Still to do: CrowdSec bouncer (needs lua-resty-http in base image) and a ban list page in the UI
 22. [ ] ModSecurity + OWASP CRS: must be compiled into the base image first (docker-nginx-full TODO section 7)
 
@@ -156,7 +157,7 @@ The fork builds `nginx-rtmp-module`. Wait for publication and a verified NPM bui
 - [ ] Gzip / Brotli toggle and cache settings per host
 - [ ] Response header editor (add/remove headers, CORS presets, security headers preset)
 - [ ] `client_max_body_size` and timeout fields in the UI instead of custom config
-- [ ] GeoIP country allow/block
+- [x] GeoIP country allow/block
 - [ ] Real-IP from Cloudflare (`set_real_ip_from` + `CF-Connecting-IP`) toggle
 - [ ] Wildcard / catch-all default host settings
 - [ ] HTTP/3 (QUIC): the base image already has `http_v3_module`, so it only needs a template option + UDP 443 published
@@ -255,7 +256,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] #156 **Load balancing** (71r), #1963 (21r), #4821, #2917, #2840, #5676, #5322 ip_hash, #4584 → PR #5184
 - [ ] #768 **Client certificate (mTLS)** (59r), #69 (29r) → PR #5563; #4599, #186 generate `.p12`/PFX (PR #4658)
 - [ ] #116 **Rate limiting** (58r) → section 11, PR #5184
-- [ ] #46 **GeoIP** (52r, 130 comments), #5123 country blocking → section 11, PR #6102
+- [x] #46 **GeoIP** (52r, 130 comments), #5123 country blocking → section 11, PR #6102
 - [ ] #593 **Self-signed certificates** (46r), #4525 managed self-signed CA, #6041 MiniCA
 - [ ] #4682 **Anubis** anti-AI-scraper (41r), #4654 PoW/anti-bot (10r), #3611 bad bot blocker → section 11 bot challenge
 - [ ] #87 **Custom SSL from a local path/file** (40r), #1911 (21r), #2347 load existing LE certs, #3186 auto-reload on change, #3806, #5638, #5785
@@ -513,7 +514,7 @@ Needs modules from the `docker-nginx-full` fork (see its `TODO.md` section 7).
 - [ ] Block bad/empty user agents and known vulnerability scanners (sqlmap, nikto, masscan, zgrab)
 - [ ] Block request methods the app doesn't use (`TRACE`, `TRACK`, `CONNECT`)
 - [ ] Security headers preset: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, optional CSP
-- [ ] GeoIP country block / allow per host (GeoIP2 module is already in the base image)
+- [x] GeoIP country block / allow per host (GeoIP2 module is already in the base image)
 
 ### Streams (TCP/UDP port forwards)
 - [ ] `limit_conn` in the `stream {}` block per IP for each stream

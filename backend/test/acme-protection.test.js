@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-test("generated GeoIP rules exempt only HTTP-01 token paths and reuse the base loader", (t) => {
+function generate(t, env) {
 	const cwd = fs.mkdtempSync(path.join(tmpdir(), "npm-geo-"));
 	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
 	const script = new URL("../../docker/rootfs/etc/s6-overlay/s6-rc.d/prepare/47-protection.sh", import.meta.url);
@@ -14,7 +14,7 @@ test("generated GeoIP rules exempt only HTTP-01 token paths and reuse the base l
 	const bash = process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git/bin/bash.exe") : "bash";
 	execFileSync(bash, ["-s"], {
 		cwd,
-		env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },
+		env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...env },
 		input: `
 			set -e
 			log_info() { :; }
@@ -24,10 +24,15 @@ test("generated GeoIP rules exempt only HTTP-01 token paths and reuse the base l
 			touch modules/ngx_http_geoip2_module.{so,conf}
 			touch country.mmdb
 			NPM_GEOIP_DB="$PWD/country.mmdb"
-			NPM_GEOIP_ALLOW=GB
+
 			${source}
 		`,
 	});
+	return cwd;
+}
+
+test("generated GeoIP rules exempt only HTTP-01 token paths and reuse the base loader", (t) => {
+	const cwd = generate(t, { NPM_GEOIP_ALLOW: "GB" });
 	const config = fs.readFileSync(path.join(cwd, "conf.d/include/protection-http.conf"), "utf8");
 	const pattern = config.match(/map \$uri \$npm_acme \{\s+~(\S+) 1;/)[1];
 	const acme = new RegExp(pattern);
@@ -37,4 +42,39 @@ test("generated GeoIP rules exempt only HTTP-01 token paths and reuse the base l
 	assert.ok(config.includes('map "$npm_country_blocked:$npm_trusted:$npm_acme" $npm_geo_blocked'));
 	assert.ok(config.includes('"1:0:0" 1;'));
 	assert.equal(fs.existsSync(path.join(cwd, "modules/npm-geoip2.conf")), false);
+});
+
+test("GeoIP can block Japan on just the named host and wildcard subdomains", (t) => {
+	const cwd = generate(t, {
+		NPM_GEOIP_BLOCK: "jp",
+		NPM_GEOIP_HOSTS: "App.Example.com, *.other.example",
+		NPM_RATE_LIMIT: "12",
+		NPM_CONN_LIMIT: "30",
+	});
+	const config = fs.readFileSync(path.join(cwd, "conf.d/include/protection-http.conf"), "utf8");
+	const server = fs.readFileSync(path.join(cwd, "conf.d/include/protection-server.conf"), "utf8");
+	assert.ok(
+		config.includes(
+			"map $host $npm_geo_scope {\n\thostnames;\n\tdefault 0;\n\tapp.example.com 1;\n\t*.other.example 1;",
+		),
+	);
+	assert.ok(config.includes("JP 1;"));
+	assert.ok(config.includes('map "$npm_geo_scope:$npm_geo_blocked" $npm_geo_denied'));
+	assert.ok(server.includes("if ($npm_geo_denied)"));
+	assert.ok(server.includes("limit_req_status 429;"));
+	assert.ok(server.includes("limit_conn npm_conn 30;"));
+});
+
+test("invalid scoped policies stop startup before a partial policy can be used", (t) => {
+	for (const name of [
+		"*",
+		"app.example.com;",
+		"a..example",
+		"foo.example.com,",
+		"foo.example.com\napp.example.com",
+	]) {
+		assert.throws(() => generate(t, { NPM_GEOIP_BLOCK: "JP", NPM_GEOIP_HOSTS: name }));
+	}
+	assert.throws(() => generate(t, { NPM_GEOIP_HOSTS: "only.example" }));
+	assert.throws(() => generate(t, { NPM_GEOIP_BLOCK: "JP,INVALID" }));
 });
