@@ -6,7 +6,6 @@ import certificateModel from "./models/certificate.js";
 import settingModel from "./models/setting.js";
 import userModel from "./models/user.js";
 import userPermissionModel from "./models/user_permission.js";
-import fs from "node:fs/promises";
 
 export const isSetup = async () => {
 	const row = await userModel.query().select("id").where("is_deleted", 0).first();
@@ -34,7 +33,7 @@ const setupDefaultUser = async () => {
 	const userIsetup = await isSetup();
 	if (!userIsetup) {
 		// Create a new user and set password
-		logger.info(`Creating a new user: ${initialAdminEmail} with password: ${initialAdminPassword}`);
+		logger.info("Creating the initial administrator");
 
 		const data = {
 			is_deleted: 0,

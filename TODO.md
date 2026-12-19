@@ -7,6 +7,7 @@ Most important items from every section below, ranked by impact (security → th
 ### P1: Security holes still in our code
 1. [x] CORS reflects any origin with credentials (CVE-2025-50579): `backend/lib/express/cors.js` → only allow the admin UI origin
 2. [x] Custom cert private key logged (#5545): `writeCustomCert()` in `internal/certificate.js` → log only the id
+- [x] Remove the initial administrator password and email from first-run logs (#6100)
 3. [x] Access-list passwords stored in plain text in DB (#4600) → store nginx-compatible APR1 hashes
 - [x] Test all three upgrade migrations twice and warn about irreversible password hashing
 4. [x] JWT in `localStorage` (#5549) → HttpOnly SameSite=Strict cookie, UI requests marked with `X-NPM-Client` (CSRF check), `DELETE /api/tokens` logs out
@@ -413,7 +414,8 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 - [ ] SSO / OIDC: #5513 (OAuth2/OIDC + RBAC), #5494 (OIDC base URL, auto-provisioning), #5797, #5868, #5968, #6056
 - [ ] #5267 Passkeys / WebAuthn
 - [ ] #5700 Disable 2FA with a recovery code; #5146 render the TOTP QR locally (don't send the secret to a third party); #4345 2FA enable bug
-- [ ] #6100 Stop logging the initial admin password; #5915 case-insensitive emails
+- [x] #6100 Stop logging the initial admin password
+- [ ] #5915 Case-insensitive emails
 - [ ] #5282 Access lists on custom locations
 
 ### PRs: UI (fits section 1)
@@ -545,7 +547,7 @@ Section 11 handles floods and exploit requests. This section is about stopping s
 - [ ] Login rate limit + lockout, and alert on failed logins (Discord)
 - [ ] Session timeout and "log out all sessions"
 - [ ] Optional: put the admin UI behind its own password-lock page or SSO (section 2, upstream SSO PRs)
-- [ ] Stop logging the initial admin password (upstream PR #6100)
+- [x] Stop logging the initial admin password (upstream PR #6100)
 - [ ] Audit log alerts: notify when a user, access list, cert or Advanced config changes
 
 ### Stop config backdoors
