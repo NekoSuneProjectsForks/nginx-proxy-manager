@@ -7,7 +7,8 @@ Most important items from every section below, ranked by impact (security → th
 ### P1: Security holes still in our code
 1. [x] CORS reflects any origin with credentials (CVE-2025-50579): `backend/lib/express/cors.js` → only allow the admin UI origin
 2. [x] Custom cert private key logged (#5545): `writeCustomCert()` in `internal/certificate.js` → log only the id
-3. [x] Access-list passwords stored in plain text in DB (#4600) → store bcrypt hash
+3. [x] Access-list passwords stored in plain text in DB (#4600) → store nginx-compatible APR1 hashes
+- [x] Test all three upgrade migrations twice and warn about irreversible password hashing
 4. [x] JWT in `localStorage` (#5549) → HttpOnly SameSite=Strict cookie, UI requests marked with `X-NPM-Client` (CSRF check), `DELETE /api/tokens` logs out
 5. [ ] Update nginx/OpenResty in base image for the open CVEs (#5963, #5722, #5636): `docker-nginx-full` PR #45
 6. [x] Admin UI lock-down: `NPM_ADMIN_ALLOWED_IPS` allowlist, `NPM_REQUIRE_2FA=admins|all`, docs for binding port 81 to localhost/LAN (docs → Advanced Config → Securing the Admin UI)
@@ -230,7 +231,7 @@ Read from the GitHub API export (9 pages, 832 items = 650 issues + 182 PRs). Sor
 #### Security bugs (fix first; checked against our code)
 - [ ] **#4509 CVE-2025-50579 CORS reflects any Origin with credentials.** Still in our code: `backend/lib/express/cors.js` echoes `req.headers.origin` + `Allow-Credentials: true`. Fix: only allow the admin UI's own origin (or a configured list)
 - [ ] **#5545 Custom cert private key printed in logs.** Still in our code: `writeCustomCert()` in `internal/certificate.js` does `logger.info("Writing Custom Certificate:", certificate)` with `meta.certificate_key` inside. Log only the id
-- [ ] **#4600 Access-list passwords stored in plain text** in `access_list_auth` (only the htpasswd file is hashed). Store a bcrypt hash in the DB instead
+- [x] **#4600** Migrate access-list passwords to APR1 and reuse hashes in htpasswd
 - [ ] **#5549 JWT kept in `localStorage`** (`frontend/src/modules/AuthStore.ts`) so any XSS can steal it. Move to an `HttpOnly; Secure; SameSite=Strict` cookie + CSRF token, shorter token life
 - [ ] #5207 Force-SSL redirect runs before the access list, leaking which hosts exist (PR #5208)
 - [ ] #4984 Basic auth allows plain-HTTP password submit when the IP is allowed; #5009 mixed-content warning on the auth page

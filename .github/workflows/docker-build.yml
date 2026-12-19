@@ -30,6 +30,33 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_USER: npm_test
+          MYSQL_DATABASE: npm_test
+          MYSQL_PASSWORD: test-${{ github.run_id }}
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports: ["3306:3306"]
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=30
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MYSQL_USER: npm_test
+          MYSQL_DATABASE: npm_test
+          MYSQL_PASSWORD: test-${{ github.run_id }}
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports: ["3307:3306"]
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=30
+      pg:
+        image: postgres:16
+        env:
+          POSTGRES_USER: npm_test
+          POSTGRES_DB: npm_test
+          POSTGRES_PASSWORD: test-${{ github.run_id }}
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U npm_test" --health-interval=5s --health-timeout=5s --health-retries=30
     defaults:
       run:
         working-directory: backend
@@ -40,7 +67,10 @@ jobs:
           node-version: 24
       - run: yarn install --frozen-lockfile
       - run: yarn lint
+      - run: command -v htpasswd || (sudo apt-get update && sudo apt-get install -y apache2-utils)
       - run: node --test test/*.test.js
+        env:
+          NPM_TEST_DB_PASSWORD: test-${{ github.run_id }}
       - run: yarn validate-schema
 
   # The frontend is the same for every architecture, so it's built once

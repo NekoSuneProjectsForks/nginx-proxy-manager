@@ -1,10 +1,10 @@
 import fs from "node:fs";
-import batchflow from "batchflow";
+import { randomUUID } from "node:crypto";
 import _ from "lodash";
 import db from "../db.js";
+import { hashAccessPassword, renderHtpasswd } from "../lib/access-password.js";
 import { isMysql, isPostgres } from "../lib/config.js";
 import errs from "../lib/error.js";
-import { isValid, unsafeValueError } from "../lib/nginx-values.js";
 import utils from "../lib/utils.js";
 import { access as logger } from "../logger.js";
 import accessListModel from "../models/access_list.js";
@@ -48,12 +48,6 @@ const getProxyHostsUsingAccessListInLocations = async (accessListId) => {
 	}
 	return (Array.isArray(result[0]) ? result[0] : result) || [];
 };
-
-// Access-list passwords are stored as apr1 hashes, never plain text (#4600).
-// Older rows may still hold plain text until the migration runs; both are handled.
-const isApr1Hash = (pw) => typeof pw === "string" && pw.startsWith("$apr1$");
-const hashAccessPassword = async (pw) =>
-	isApr1Hash(pw) ? pw : (await utils.execFile("openssl", ["passwd", "-apr1", pw])).trim();
 
 // Streams using this access list, loaded with what stream.conf needs to render
 const getStreamsUsingAccessList = (accessListId) =>
@@ -520,56 +514,13 @@ const internalAccessList = {
 
 		const htpasswdFile = internalAccessList.getFilename(list);
 
-		// 1. remove any existing access file
+		const contents = await renderHtpasswd(list.items);
+		const temp = `${htpasswdFile}.${randomUUID()}`;
 		try {
-			fs.unlinkSync(htpasswdFile);
-		} catch (_err) {
-			// do nothing
-		}
-
-		// 2. create empty access file
-		fs.writeFileSync(htpasswdFile, "", { encoding: "utf8" });
-
-		// 3. generate password for each user
-		if (list.items.length) {
-			await new Promise((resolve, reject) => {
-				batchflow(list.items)
-					.sequential()
-					.each((_i, item, next) => {
-						if (item.password?.length) {
-							// One "user:hash" line each; a ":" or line break in the name would corrupt the file
-							if (!isValid("accessUsername", item.username)) {
-								reject(unsafeValueError(`Access List #${list.id}: user name is not allowed`));
-								return;
-							}
-							logger.info(`Adding: ${item.username}`);
-
-							hashAccessPassword(item.password)
-								.then((res) => {
-									try {
-										fs.appendFileSync(htpasswdFile, `${item.username}:${res}\n`, {
-											encoding: "utf8",
-										});
-									} catch (err) {
-										reject(err);
-									}
-									next();
-								})
-								.catch((err) => {
-									logger.error(err);
-									next(err);
-								});
-						}
-					})
-					.error((err) => {
-						logger.error(err);
-						reject(err);
-					})
-					.end((results) => {
-						logger.success(`Built Access file #${list.id} for: ${list.name}`);
-						resolve(results);
-					});
-			});
+			fs.writeFileSync(temp, contents, { flag: "wx" });
+			fs.renameSync(temp, htpasswdFile);
+		} finally {
+			fs.rmSync(temp, { force: true });
 		}
 	},
 };

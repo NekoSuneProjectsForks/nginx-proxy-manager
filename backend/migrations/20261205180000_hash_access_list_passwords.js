@@ -1,4 +1,4 @@
-import utils from "../lib/utils.js";
+import { hashAccessPassword, isApr1Hash } from "../lib/access-password.js";
 import { migrate as logger } from "../logger.js";
 
 const migrateName = "hash_access_list_passwords";
@@ -16,11 +16,11 @@ const up = async (knex) => {
 	const rows = await knex("access_list_auth").select("id", "password");
 	let count = 0;
 	for (const row of rows) {
-		if (!row.password || row.password.startsWith("$apr1$")) {
+		if (!row.password || isApr1Hash(row.password)) {
 			continue;
 		}
-		const hash = (await utils.execFile("openssl", ["passwd", "-apr1", row.password])).trim();
-		await knex("access_list_auth").where("id", row.id).update({ password: hash });
+		const hash = await hashAccessPassword(row.password);
+		await knex("access_list_auth").where({ id: row.id, password: row.password }).update({ password: hash });
 		count++;
 	}
 	logger.info(`[${migrateName}] ${count} access list password(s) hashed`);

@@ -1,3 +1,12 @@
+## Before upgrading this fork
+
+**The access-list migration permanently replaces plaintext passwords with APR1
+hashes. It cannot be reversed.** Stop NPM and back up `/data`, `/etc/letsencrypt`,
+the Compose configuration and any external database before upgrading. Protect
+the backup as it contains secrets. Test the upgrade on isolated copies first.
+To roll back, restore the matching pre-upgrade files and database with the old
+image. Starting the old image against migrated data can break authentication.
+
 <p align="center">
 	<img src="https://nginxproxymanager.com/github.png">
 	<br><br>
